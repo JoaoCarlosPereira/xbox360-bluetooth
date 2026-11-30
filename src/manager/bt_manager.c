@@ -56,6 +56,23 @@ const bt_paired_device_t *bt_manager_find_paired(const bt_ipc_state_t *ipc,
     return NULL;
 }
 
+int bt_manager_set_ble_bond(bt_ipc_state_t *ipc, const uint8_t bd_addr[6],
+                            uint8_t addr_type, const uint8_t ltk[16],
+                            uint16_t ediv, const uint8_t rand8[8]) {
+    if (!ipc || !bd_addr) return -1;
+    for (size_t i = 0; i < BT_MAX_PAIRED_DEVICES; i++) {
+        if (ipc->paired[i].valid && memcmp(ipc->paired[i].bd_addr, bd_addr, 6u) == 0) {
+            ipc->paired[i].is_ble = true;
+            ipc->paired[i].ble_addr_type = addr_type;
+            ipc->paired[i].ble_ediv = ediv;
+            if (ltk) memcpy(ipc->paired[i].link_key, ltk, 16u);
+            if (rand8) memcpy(ipc->paired[i].ble_rand, rand8, 8u);
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
 int bt_manager_forget_paired(bt_ipc_state_t *ipc, const uint8_t bd_addr[6]) {
     if (!ipc || !bd_addr) return -1;
     for (size_t i = 0; i < BT_MAX_PAIRED_DEVICES; i++) {
@@ -309,6 +326,20 @@ size_t bt_manager_export_ini(const bt_ipc_state_t *ipc, char *out_buf, size_t ca
             pos = append_hex_bytes(out_buf, cap, pos, &d->player, 1u, false);
             pos = append_str(out_buf, cap, pos, "\n");
         }
+
+        /* Format: ble=<BD_ADDR_12HEX>,<ADDRTYPE_2HEX>,<EDIV_4HEX>,<RAND_16HEX>\n */
+        if (d->is_ble) {
+            uint8_t ediv_le[2] = { (uint8_t)d->ble_ediv, (uint8_t)(d->ble_ediv >> 8) };
+            pos = append_str(out_buf, cap, pos, "ble=");
+            pos = append_hex_bytes(out_buf, cap, pos, d->bd_addr, 6u, true);
+            pos = append_str(out_buf, cap, pos, ",");
+            pos = append_hex_bytes(out_buf, cap, pos, &d->ble_addr_type, 1u, false);
+            pos = append_str(out_buf, cap, pos, ",");
+            pos = append_hex_bytes(out_buf, cap, pos, ediv_le, 2u, false);
+            pos = append_str(out_buf, cap, pos, ",");
+            pos = append_hex_bytes(out_buf, cap, pos, d->ble_rand, 8u, false);
+            pos = append_str(out_buf, cap, pos, "\n");
+        }
     }
     out_buf[pos] = '\0';
     return pos;
@@ -367,6 +398,23 @@ int bt_manager_import_ini(bt_ipc_state_t *ipc, const char *ini_text, size_t len)
                 for (size_t i = 0; i < BT_MAX_PAIRED_DEVICES; i++) {
                     if (ipc->paired[i].valid && memcmp(ipc->paired[i].bd_addr, bd, 6u) == 0) {
                         ipc->paired[i].player = pl;
+                        break;
+                    }
+                }
+            }
+        } else if (line_len >= 41u && memcmp(line, "ble=", 4u) == 0 &&
+                   line[16] == ',' && line[19] == ',' && line[24] == ',') {
+            uint8_t bd[6], at = 0, ediv_le[2], rnd[8];
+            if (parse_hex_seq(line + 4u, bd, 6u, true) &&
+                parse_hex_seq(line + 17u, &at, 1u, false) &&
+                parse_hex_seq(line + 20u, ediv_le, 2u, false) &&
+                parse_hex_seq(line + 25u, rnd, 8u, false)) {
+                for (size_t i = 0; i < BT_MAX_PAIRED_DEVICES; i++) {
+                    if (ipc->paired[i].valid && memcmp(ipc->paired[i].bd_addr, bd, 6u) == 0) {
+                        ipc->paired[i].is_ble = true;
+                        ipc->paired[i].ble_addr_type = at;
+                        ipc->paired[i].ble_ediv = (uint16_t)ediv_le[0] | ((uint16_t)ediv_le[1] << 8);
+                        memcpy(ipc->paired[i].ble_rand, rnd, 8u);
                         break;
                     }
                 }

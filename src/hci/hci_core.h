@@ -101,6 +101,8 @@ typedef struct {
     uint16_t clock_offset;
     int8_t   rssi;
     bool     has_rssi;
+    bool     is_ble;
+    uint8_t  ble_addr_type;
     char     name[32];
 } hci_inquiry_item_t;
 

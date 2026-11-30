@@ -21,3 +21,4 @@ src/linux_test/test_pair_session
 src/linux_test/test_phase1
 src/linux_test/test_transport_session
 src/linux_test/test_chipset
+src/linux_test/test_xbox_ble

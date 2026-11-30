@@ -79,6 +79,8 @@ typedef struct {
     bool            established;
     bool            encrypted;
     bool            incoming;
+    bool            is_ble;
+    uint8_t         addr_type;
     bool            retry_armed;
     uint64_t        retry_at_ms;
     uint64_t        used_ms;         /* último uso real; 0 ainda não estabelecido */
@@ -107,6 +109,9 @@ typedef struct {
     uint8_t         peer_psr;
     uint16_t        peer_clk;
     bool            has_peer;
+    uint8_t         peer_kind;       /* bt_pad_kind_t */
+    bool            peer_is_ble;
+    uint8_t         peer_addr_type;
     bool            incoming;        /* conexao aceita (Accept) em vez de Create */
     uint8_t         target[6];       /* endereco pedido pelo comando; valido se has_target */
     bool            has_target;

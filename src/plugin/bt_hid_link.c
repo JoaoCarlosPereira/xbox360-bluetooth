@@ -9,10 +9,18 @@
 
 typedef struct {
     l2cap_hid_session_t link;
+    ble_smp_session_t smp;
+    ble_hogp_client_t hogp;
     bool up;
+    bool is_ble;
     bool reports_on;
+    bt_pad_kind_t kind;
+    bool kind_confirmed;
+    bool ds5_probed;
+    uint8_t player;
     x360_gamepad_state_t *report;
     bool *ps;
+    uint64_t reports_on_ms;
     uint64_t last_output_ms;
     uint8_t output_seq;
     bool output_logged;
@@ -32,11 +40,63 @@ static int send_acl(void *ctx, uint16_t acl_handle, const uint8_t *payload, uint
     return x360_usbd_acl_tx(pkt, (uint16_t)(4u + len));
 }
 
+static int send_l2cap_fixed(uint16_t acl_handle, uint16_t cid,
+                            const uint8_t *payload, uint16_t len) {
+    uint8_t l2[4 + 256];
+    if ((size_t)len + 4u > sizeof l2) return -1;
+    hci_put_le16(l2 + 0, len);
+    hci_put_le16(l2 + 2, cid);
+    memcpy(l2 + 4, payload, len);
+    return send_acl(NULL, acl_handle, l2, (uint16_t)(4u + len));
+}
+
+static int send_ble_smp_pdu(void *ctx, uint16_t acl_handle,
+                            const uint8_t *pdu, uint16_t len) {
+    (void)ctx;
+    return send_l2cap_fixed(acl_handle, L2CAP_CID_SMP, pdu, len);
+}
+
+static int send_ble_att_pdu(void *ctx, uint16_t acl_handle,
+                            const uint8_t *pdu, uint16_t len) {
+    (void)ctx;
+    return send_l2cap_fixed(acl_handle, L2CAP_CID_ATT, pdu, len);
+}
+
+static void on_ble_gamepad(void *ctx, const x360_gamepad_state_t *gp) {
+    hid_slot_t *slot = ctx;
+    if (!slot || !gp || !slot->report) return;
+    *slot->report = *gp;
+    if (slot->ps) *slot->ps = (gp->buttons & X360_BTN_GUIDE) != 0;
+}
+
 static void on_hid(void *ctx, uint16_t psm, const uint8_t *data, size_t len) {
     hid_slot_t *slot = ctx;
     x360_gamepad_state_t gp;
+    int rc;
     if (!slot || psm != L2CAP_PSM_HID_INTERRUPT || !slot->report) return;
-    if (ds4_bt_parse_hidp_report(data, len, &gp) != 0) return;
+    if (slot->kind == BT_PAD_XBOX_CLASSIC) {
+        gp = *slot->report;
+        rc = xbox_bt_parse_hidp_report(data, len, &gp);
+    } else {
+        if (len >= 2u && data[0] == 0xA1u) {
+            if (data[1] == 0x31u) {
+                if (slot->kind != BT_PAD_DUALSENSE) {
+                    bt_trace("hid: detected DualSense (0x31) handle=%04X", slot->link.acl_handle);
+                }
+                slot->kind = BT_PAD_DUALSENSE;
+                slot->kind_confirmed = true;
+            } else if (data[1] == 0x11u) {
+                slot->kind = BT_PAD_DS4;
+                slot->kind_confirmed = true;
+            }
+        }
+        if (slot->kind == BT_PAD_DUALSENSE || (len >= 2u && data[1] == 0x31u)) {
+            rc = ds5_bt_parse_hidp_report(data, len, &gp);
+        } else {
+            rc = ds4_bt_parse_hidp_report(data, len, &gp);
+        }
+    }
+    if (rc != 0) return;
     *slot->report = gp;
     if (slot->ps) *slot->ps = (gp.buttons & X360_BTN_GUIDE) != 0;
 }
@@ -52,25 +112,45 @@ static int send_sealed_output(hid_slot_t *slot, uint8_t *frame) {
 static void send_output(hid_slot_t *slot) {
     uint8_t led[DS4_BT_OUTPUT_REPORT_LEN];
     int rc;
+    if (slot->is_ble || slot->kind == BT_PAD_XBOX_CLASSIC) return;
     if (slot->link.hid_intr.state != L2CAP_CH_OPEN) return;
-    if (ds4_bt_build_rumble_report(led, sizeof led, 0, 0) == 0) return;
-    led[2] = (uint8_t)(0xC0u | (slot->output_seq++ & 0x0Fu));
-    led[10] = 0x80u; /* barra verde */
-    rc = send_sealed_output(slot, led);
+    if (slot->kind == BT_PAD_DUALSENSE) {
+        if (ds5_bt_build_output_report(led, sizeof led, slot->output_seq++,
+                                       0u, 0u, ds5_bt_player_leds(slot->player),
+                                       0u, 0x80u, 0u, true) == 0u) {
+            return;
+        }
+        rc = l2cap_hid_send(&slot->link, L2CAP_PSM_HID_INTERRUPT, led, DS5_BT_OUTPUT_REPORT_LEN);
+    } else {
+        if (ds4_bt_build_rumble_report(led, sizeof led, 0, 0) == 0) return;
+        led[2] = (uint8_t)(0xC0u | (slot->output_seq++ & 0x0Fu));
+        led[10] = 0x80u; /* barra verde */
+        rc = send_sealed_output(slot, led);
+    }
     if (!slot->output_logged) {
         slot->output_logged = true;
-        bt_trace("hid: output keepalive rc=%d", rc);
+        bt_trace("hid: output keepalive kind=%u rc=%d", (unsigned)slot->kind, rc);
     }
 }
 
 static void enable_reports(hid_slot_t *slot) {
     uint8_t get_feat[2] = { 0x43u, 0x02u };
-    if (slot->reports_on || !slot->up) return;
+    if (slot->is_ble || slot->reports_on || !slot->up) return;
     if (slot->link.hid_ctrl.state != L2CAP_CH_OPEN || slot->link.hid_intr.state != L2CAP_CH_OPEN)
         return;
     slot->reports_on = true;
+    slot->reports_on_ms = 0;
     slot->last_output_ms = 0;
-    bt_trace("hid: channels open handle=%04X", slot->link.acl_handle);
+    if (slot->kind == BT_PAD_XBOX_CLASSIC) {
+        slot->kind_confirmed = true;
+        bt_trace("hid: channels open Xbox BR/EDR handle=%04X", slot->link.acl_handle);
+        return;
+    }
+    if (slot->kind == BT_PAD_DUALSENSE) {
+        get_feat[1] = 0x05u; /* DualSense calibration feature -> ativa relatorios 0x31 */
+        slot->ds5_probed = true;
+    }
+    bt_trace("hid: channels open kind=%u handle=%04X", (unsigned)slot->kind, slot->link.acl_handle);
     l2cap_hid_send(&slot->link, L2CAP_PSM_HID_CONTROL, get_feat, sizeof get_feat);
 }
 
@@ -79,11 +159,33 @@ static hid_slot_t *slot_at(int slot) {
     return &g_slots[slot];
 }
 
+void bt_hid_link_set_kind(int slot, bt_pad_kind_t kind, uint8_t player) {
+    hid_slot_t *s = slot_at(slot);
+    if (!s) return;
+    if (!s->kind_confirmed) s->kind = kind;
+    if (player >= 1u && player <= 4u) s->player = player;
+}
+
+bt_pad_kind_t bt_hid_link_kind(int slot) {
+    hid_slot_t *s = slot_at(slot);
+    return s ? s->kind : BT_PAD_DS4;
+}
+
 void bt_hid_link_tick(uint64_t now_ms) {
     for (int i = 0; i < BT_HID_SLOTS; i++) {
         hid_slot_t *slot = &g_slots[i];
         if (!slot->reports_on || !slot->up) continue;
         if (slot->link.hid_intr.state != L2CAP_CH_OPEN) continue;
+        if (slot->reports_on_ms == 0) slot->reports_on_ms = now_ms;
+        /* Se um DualSense conectou sem nome EIR conhecido, tenta feature 0x05 apos 500 ms. */
+        if (!slot->kind_confirmed && !slot->ds5_probed && slot->kind == BT_PAD_DS4 &&
+            now_ms - slot->reports_on_ms >= 500u &&
+            slot->link.hid_ctrl.state == L2CAP_CH_OPEN) {
+            uint8_t get_feat_ds5[2] = { 0x43u, 0x05u };
+            slot->ds5_probed = true;
+            bt_trace("hid: probing DualSense feature 0x05 handle=%04X", slot->link.acl_handle);
+            l2cap_hid_send(&slot->link, L2CAP_PSM_HID_CONTROL, get_feat_ds5, sizeof get_feat_ds5);
+        }
         if (slot->last_output_ms != 0 && now_ms - slot->last_output_ms < 1000u) continue;
         slot->last_output_ms = now_ms;
         send_output(slot);
@@ -115,12 +217,63 @@ int bt_hid_link_start(int slot, uint16_t acl_handle) {
     return 0;
 }
 
+int bt_hid_link_start_ble(int slot, uint16_t acl_handle,
+                          uint8_t local_addr_type, const uint8_t local_addr[6],
+                          uint8_t peer_addr_type, const uint8_t peer_addr[6],
+                          const uint8_t *stored_ltk, uint16_t stored_ediv,
+                          const uint8_t *stored_rand8,
+                          ble_smp_start_enc_fn start_enc, void *enc_ctx) {
+    hid_slot_t *s = slot_at(slot);
+    if (!s) return -1;
+    bt_hid_link_stop(slot);
+    s->link.acl_handle = acl_handle;
+    s->up = true;
+    s->is_ble = true;
+    s->kind = BT_PAD_XBOX_BLE;
+    s->kind_confirmed = true;
+    ble_smp_init(&s->smp, acl_handle, local_addr_type, local_addr,
+                 peer_addr_type, peer_addr, NULL,
+                 send_ble_smp_pdu, start_enc, enc_ctx);
+    ble_hogp_init(&s->hogp, acl_handle, send_ble_att_pdu, on_ble_gamepad, s);
+    bt_trace("hid: BLE start slot=%d handle=%04X", slot, acl_handle);
+    if (stored_ltk && start_enc) {
+        return start_enc(enc_ctx, acl_handle, stored_rand8, stored_ediv, stored_ltk);
+    }
+    return ble_smp_start_pairing(&s->smp);
+}
+
+void bt_hid_link_on_ble_encrypted(int slot) {
+    hid_slot_t *s = slot_at(slot);
+    if (!s || !s->up || !s->is_ble) return;
+    ble_smp_on_encrypted(&s->smp);
+    if (s->hogp.state == BLE_HOGP_IDLE) {
+        ble_hogp_start(&s->hogp);
+    }
+}
+
+bool bt_hid_link_ble_bonded_keys(int slot, uint8_t out_ltk[16],
+                                 uint16_t *out_ediv, uint8_t out_rand8[8]) {
+    hid_slot_t *s = slot_at(slot);
+    if (!s || !s->is_ble || !s->smp.has_ltk || !s->smp.has_master_id) return false;
+    if (out_ltk) memcpy(out_ltk, s->smp.ltk, 16u);
+    if (out_ediv) *out_ediv = s->smp.ediv;
+    if (out_rand8) memcpy(out_rand8, s->smp.rand8, 8u);
+    return true;
+}
+
 void bt_hid_link_stop(int slot) {
     hid_slot_t *s = slot_at(slot);
     if (!s) return;
     s->up = false;
+    s->is_ble = false;
     s->reports_on = false;
+    s->kind = BT_PAD_DS4;
+    s->kind_confirmed = false;
+    s->ds5_probed = false;
+    s->player = 0u;
+    s->reports_on_ms = 0;
     s->last_output_ms = 0;
+    s->output_seq = 0;
     s->output_logged = false;
 }
 
@@ -157,8 +310,22 @@ void bt_hid_link_on_acl(const uint8_t *data, size_t len) {
         if (g_accum_len < 4u + dlen) break;
         slot = slot_for_handle(handle);
         if (slot) {
-            l2cap_hid_on_acl_payload(&slot->link, g_accum + 4, dlen);
-            enable_reports(slot);
+            if (slot->is_ble) {
+                if (dlen >= 4u) {
+                    const uint16_t l2len = hci_get_le16(g_accum + 4);
+                    const uint16_t cid   = hci_get_le16(g_accum + 6);
+                    if (4u + l2len <= dlen) {
+                        if (cid == L2CAP_CID_ATT) {
+                            ble_hogp_on_att_pdu(&slot->hogp, g_accum + 8, l2len);
+                        } else if (cid == L2CAP_CID_SMP) {
+                            ble_smp_on_pdu(&slot->smp, g_accum + 8, l2len);
+                        }
+                    }
+                }
+            } else {
+                l2cap_hid_on_acl_payload(&slot->link, g_accum + 4, dlen);
+                enable_reports(slot);
+            }
         }
         rest = g_accum_len - (4u + dlen);
         if (rest) memmove(g_accum, g_accum + 4 + dlen, rest);
@@ -169,7 +336,38 @@ void bt_hid_link_on_acl(const uint8_t *data, size_t len) {
 int bt_hid_link_output(int slot, const uint8_t *data, size_t len) {
     hid_slot_t *s = slot_at(slot);
     uint8_t frame[DS4_BT_OUTPUT_REPORT_LEN];
-    if (!s || !s->up || !data || !len || s->link.hid_intr.state != L2CAP_CH_OPEN) return -1;
+    if (!s || !s->up || !data || !len) return -1;
+    if (s->is_ble && s->kind == BT_PAD_XBOX_BLE) {
+        if (len == DS4_BT_OUTPUT_REPORT_LEN && data[1] == 0x11u) {
+            return ble_hogp_send_rumble(&s->hogp, data[7], data[8]);
+        }
+        return -1;
+    }
+    if (s->link.hid_intr.state != L2CAP_CH_OPEN) return -1;
+    if (s->kind == BT_PAD_XBOX_CLASSIC) {
+        if (len == DS4_BT_OUTPUT_REPORT_LEN && data[1] == 0x11u) {
+            const size_t n = xbox_bt_build_hidp_rumble(frame, sizeof frame, data[7], data[8]);
+            if (n == 0u) return -1;
+            return l2cap_hid_send(&s->link, L2CAP_PSM_HID_INTERRUPT, frame, (uint16_t)n);
+        }
+        return -1;
+    }
+    if (s->kind == BT_PAD_DUALSENSE) {
+        if (len == DS4_BT_OUTPUT_REPORT_LEN && data[1] == 0x11u) {
+            /* Converte quadro de vibracao padrao vindo de x360_pad_inject_rumble. */
+            if (ds5_bt_build_output_report(frame, sizeof frame, s->output_seq++,
+                                           data[7], data[8], 0u,
+                                           0u, 0u, 0u, false) == 0u) {
+                return -1;
+            }
+            return l2cap_hid_send(&s->link, L2CAP_PSM_HID_INTERRUPT, frame, DS5_BT_OUTPUT_REPORT_LEN);
+        }
+        if (len != DS5_BT_OUTPUT_REPORT_LEN || data[1] != 0x31u) return -1;
+        memcpy(frame, data, len);
+        frame[0] = 0xA2u;
+        ds5_bt_seal_output(frame);
+        return l2cap_hid_send(&s->link, L2CAP_PSM_HID_INTERRUPT, frame, DS5_BT_OUTPUT_REPORT_LEN);
+    }
     if (len != DS4_BT_OUTPUT_REPORT_LEN) return -1;
     memcpy(frame, data, len);
     return send_sealed_output(s, frame);

@@ -1,4 +1,5 @@
 #include "bt_usb_transport.h"
+#include "../hci/hci_le.h"
 #include <string.h>
 
 bool bt_usb_is_hci_interface(uint8_t bInterfaceClass,
@@ -306,6 +307,7 @@ static void record_inquiry_items(bt_usb_transport_t *tr,
 static void request_next_name(bt_usb_transport_t *tr) {
     if (tr->name_inflight || tr->name_hold) return;
     for (size_t i = 0; i < tr->scan_count; i++) {
+        if (tr->scan_results[i].is_ble) continue;
         if (tr->name_asked[i] || tr->scan_results[i].name[0] != '\0') continue;
         uint8_t p[10];
         const uint16_t clk = (uint16_t)(tr->scan_results[i].clock_offset | 0x8000u);
@@ -363,6 +365,29 @@ static void handle_hci_event(bt_usb_transport_t *tr,
             if (hci_parse_command_status(evt, evt_len, &done) == 0)
                 note_command_result(tr, done.opcode, &done.status, 1u);
         }
+    }
+
+    if (evt_code == HCI_EVT_LE_META && evt_len >= 4u && evt[2] == HCI_LE_SUBEVT_ADV_REPORT) {
+        hci_le_adv_item_t advs[8];
+        int n = hci_le_decode_adv_reports(evt, evt_len, advs, 8);
+        for (int i = 0; i < n; i++) {
+            if (!hci_le_adv_is_gamepad(&advs[i])) continue;
+            hci_inquiry_item_t it;
+            memset(&it, 0, sizeof(it));
+            memcpy(it.bd_addr, advs[i].bd_addr, 6u);
+            it.class_of_device = 0x002508u;
+            it.rssi = advs[i].rssi;
+            it.has_rssi = true;
+            it.is_ble = true;
+            it.ble_addr_type = advs[i].addr_type;
+            if (advs[i].name[0] != '\0') {
+                memcpy(it.name, advs[i].name, sizeof(it.name));
+            } else {
+                memcpy(it.name, "Xbox Wireless Controller", sizeof("Xbox Wireless Controller"));
+            }
+            record_inquiry_items(tr, &it, 1);
+        }
+        return;
     }
 
     if (evt_code == HCI_EVT_INQUIRY_RESULT ||

@@ -38,6 +38,10 @@ typedef struct {
     uint8_t  key_type;
     uint8_t  player;          /* 1 ou 2 quando atribuido; 0 = sem jogador */
     uint32_t class_of_device;
+    bool     is_ble;
+    uint8_t  ble_addr_type;
+    uint16_t ble_ediv;
+    uint8_t  ble_rand[8];
     char     name[32];
 } bt_paired_device_t;
 
@@ -141,6 +145,11 @@ int bt_manager_active_bt_count(const bt_ipc_state_t *ipc);
 
 /* Move o endereco para o jogador 1..4. Se outro controle ocupa esse jogador, os dois trocam. */
 int bt_manager_set_player(bt_ipc_state_t *ipc, const uint8_t bd_addr[6], uint8_t player);
+
+/* Atualiza as chaves BLE (LTK, EDIV, RAND e addr_type) de um dispositivo pareado. */
+int bt_manager_set_ble_bond(bt_ipc_state_t *ipc, const uint8_t bd_addr[6],
+                            uint8_t addr_type, const uint8_t ltk[16],
+                            uint16_t ediv, const uint8_t rand8[8]);
 
 /* O XAM entrega o usuário livre. O jogador é esse usuário mais um.
  * Usuário 0 com o controle oficial ligado, usuário repetido ou fora de 0..3 devolve 0. */

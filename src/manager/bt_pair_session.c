@@ -1,4 +1,7 @@
 #include "bt_pair_session.h"
+#include "../hci/hci_le.h"
+#include "../hid/ds5_bt.h"
+#include "../hid/xbox_bt.h"
 
 #include <string.h>
 
@@ -94,7 +97,9 @@ static bool contains(const char *text, const char *needle) {
 bool bt_pair_is_ds4_candidate(const hci_inquiry_item_t *item) {
     if (!item) return false;
     return (item->class_of_device & DS4_COD_MASK) == DS4_COD_GAMEPAD ||
-           contains(item->name, "Wireless Controller");
+           contains(item->name, "Wireless Controller") ||
+           ds5_bt_name_matches(item->name) ||
+           xbox_bt_name_matches(item->name);
 }
 
 void bt_pair_session_init(bt_pair_session_t *s, bt_ipc_state_t *ipc, const bt_pair_ops_t *ops) {
@@ -151,6 +156,8 @@ static void send_create_to(bt_pair_session_t *s, const uint8_t *addr) {
 }
 
 /* O primeiro já está no ar. O segundo gravado entra sem derrubar o primeiro. */
+static void send_le_create_to(bt_pair_session_t *s, uint8_t addr_type, const uint8_t addr[6]);
+
 static void page_second(bt_pair_session_t *s) {
     const bt_paired_device_t *other;
     if (!s->adapter_ready || s->pair_active || s->user_held || s->scan_hold) return;
@@ -164,12 +171,18 @@ static void page_second(bt_pair_session_t *s) {
     s->second.incoming = false;
     s->second.established = false;
     s->second.encrypted = false;
+    s->second.is_ble = other->is_ble;
+    s->second.addr_type = other->ble_addr_type;
     s->second.retry_armed = false;
     s->second.acl_handle = ACL_NONE;
     memcpy(s->second.peer, other->bd_addr, 6u);
     s->second.player = (other->player >= 1u && other->player <= 4u) ? other->player : 0u;
     s->second.state = BT_PAIR_CONNECTING;
-    send_create_to(s, s->second.peer);
+    if (s->second.is_ble) {
+        send_le_create_to(s, s->second.addr_type, s->second.peer);
+    } else {
+        send_create_to(s, s->second.peer);
+    }
     note(s, "connect second", s->second.peer[0]);
 }
 
@@ -236,7 +249,17 @@ static void accept_second(bt_pair_session_t *s, const uint8_t *addr) {
     note(s, "accept second", addr[0]);
 }
 
+static void send_le_create_to(bt_pair_session_t *s, uint8_t addr_type, const uint8_t addr[6]) {
+    uint8_t lp[25];
+    uint8_t len = hci_le_params_create_conn(lp, addr_type, addr);
+    if (len > 0u) send_cmd(s, HCI_OP_LE_CREATE_CONNECTION, lp, len);
+}
+
 static void send_create_connection(bt_pair_session_t *s) {
+    if (s->peer_is_ble) {
+        send_le_create_to(s, s->peer_addr_type, s->peer);
+        return;
+    }
     uint8_t cp[13];
     memcpy(cp, s->peer, 6u);
     hci_put_le16(cp + 6, 0xCC18u); /* tipos de pacote DM/DH 1,3,5 */
@@ -286,6 +309,9 @@ static void connect_stored(bt_pair_session_t *s) {
     s->has_peer = true;
     const bt_paired_device_t *known = bt_manager_find_paired(s->ipc, stored);
     if (known && known->player >= 1u && known->player <= 4u) s->player = known->player;
+    s->peer_is_ble = known && known->is_ble;
+    s->peer_addr_type = known ? known->ble_addr_type : HCI_LE_ADDR_PUBLIC;
+    if (s->peer_is_ble) s->peer_kind = (uint8_t)BT_PAD_XBOX_BLE;
     s->peer_psr = 0x01u; /* R1: sem inquiry nao ha modo de page scan medido */
     s->peer_clk = 0u;
     s->retry_armed = false;
@@ -363,6 +389,12 @@ static void select_candidate(bt_pair_session_t *s, const hci_inquiry_item_t *ite
     clear_link(s);
     memcpy(s->peer, item->bd_addr, 6u);
     s->has_peer = true;
+    s->peer_is_ble = item->is_ble;
+    s->peer_addr_type = item->ble_addr_type;
+    if (item->is_ble) s->peer_kind = (uint8_t)BT_PAD_XBOX_BLE;
+    else if (ds5_bt_name_matches(item->name)) s->peer_kind = (uint8_t)BT_PAD_DUALSENSE;
+    else if (xbox_bt_name_matches(item->name)) s->peer_kind = (uint8_t)BT_PAD_XBOX_CLASSIC;
+    else s->peer_kind = (uint8_t)BT_PAD_DS4;
     s->peer_psr = item->page_scan_rep_mode;
     s->peer_clk = (uint16_t)(item->clock_offset | 0x8000u);
     s->want_inquiry = false;
@@ -428,12 +460,19 @@ static bool finish_pairing(bt_pair_session_t *s) {
         publish(s, BT_PHRASE_DS4_ALREADY_PAIRED, 0u);
         return false;
     }
+    const char *pad_name = "DualShock 4";
+    if (s->peer_kind == (uint8_t)BT_PAD_DUALSENSE) pad_name = "DualSense";
+    else if (s->peer_kind == (uint8_t)BT_PAD_XBOX_CLASSIC ||
+             s->peer_kind == (uint8_t)BT_PAD_XBOX_BLE) pad_name = "Xbox Wireless Controller";
     const int idx = bt_manager_store_single_ds4(s->ipc, s->peer, s->key, s->key_type,
-                                                player, "DualShock 4");
+                                                player, pad_name);
     if (idx < 0) {
         note(s, "store failed", (uint32_t)idx);
         if (idx == -3) publish(s, BT_PHRASE_DS4_ALREADY_PAIRED, 0u);
         return false;
+    }
+    if (s->peer_is_ble) {
+        bt_manager_set_ble_bond(s->ipc, s->peer, s->peer_addr_type, s->key, 0u, NULL);
     }
     if (s->ops.persist) s->ops.persist(s->ops.ctx, s->ipc);
     s->pair_active = false;
@@ -446,7 +485,11 @@ static void end_pairing_by_timeout(bt_pair_session_t *s, const bt_phase1_decisio
     if (s->state == BT_PAIR_SCANNING) {
         if (s->ops.stop_inquiry) s->ops.stop_inquiry(s->ops.ctx);
     } else if (s->state == BT_PAIR_CONNECTING && s->has_peer && !s->incoming) {
-        send_cmd(s, HCI_OP_CREATE_CONN_CANCEL, s->peer, 6u);
+        if (s->peer_is_ble) {
+            send_cmd(s, HCI_OP_LE_CREATE_CONN_CANCEL, NULL, 0u);
+        } else {
+            send_cmd(s, HCI_OP_CREATE_CONN_CANCEL, s->peer, 6u);
+        }
     } else if (s->state == BT_PAIR_AUTH && s->acl_handle != ACL_NONE) {
         disconnect_acl(s, s->acl_handle);
     }
@@ -867,8 +910,63 @@ static void on_encryption_change(bt_pair_session_t *s, const uint8_t *p, uint64_
     if (handle != s->acl_handle) return;
     s->encrypted = status == 0x00u && p[3] != 0;
     note(s, "encrypt", status);
-    if (s->encrypted && s->state == BT_PAIR_AUTH && !(s->pair_active && !s->key_valid))
+    if (s->encrypted && s->state == BT_PAIR_AUTH &&
+        (s->peer_is_ble || !(s->pair_active && !s->key_valid)))
         establish_link(s, now_ms, false);
+}
+
+static void on_le_meta(bt_pair_session_t *s, const uint8_t *evt, size_t len, uint64_t now_ms) {
+    if (len < 3u) return;
+    const uint8_t sub = evt[2];
+    if (sub == HCI_LE_SUBEVT_ADV_REPORT) {
+        if (!s->pair_active || s->state != BT_PAIR_SCANNING) return;
+        hci_le_adv_item_t advs[8];
+        int n = hci_le_decode_adv_reports(evt, len, advs, 8);
+        for (int i = 0; i < n; i++) {
+            if (!hci_le_adv_is_gamepad(&advs[i])) continue;
+            if (s->has_target && !addr_eq(advs[i].bd_addr, s->target)) continue;
+            hci_inquiry_item_t item;
+            memset(&item, 0, sizeof(item));
+            memcpy(item.bd_addr, advs[i].bd_addr, 6u);
+            item.class_of_device = 0x002508u;
+            item.is_ble = true;
+            item.ble_addr_type = advs[i].addr_type;
+            if (advs[i].name[0]) memcpy(item.name, advs[i].name, sizeof(item.name));
+            else memcpy(item.name, "Xbox Wireless Controller", sizeof("Xbox Wireless Controller"));
+            select_candidate(s, &item);
+            return;
+        }
+        return;
+    }
+    if (sub == HCI_LE_SUBEVT_CONN_COMPLETE) {
+        hci_le_conn_complete_t cc;
+        if (hci_le_decode_conn_complete(evt, len, &cc) != 0) return;
+        if (s->second.active && s->second.is_ble && s->second.state == BT_PAIR_CONNECTING &&
+            addr_eq(cc.peer_addr, s->second.peer)) {
+            if (cc.status != 0x00u) {
+                note(s, "second le conn failed", cc.status);
+                second_fail(s, now_ms, cc.status);
+                return;
+            }
+            s->second.acl_handle = cc.handle;
+            s->second.state = BT_PAIR_AUTH;
+            s->second.encrypted = false;
+            note(s, "second le connected", cc.handle);
+            return;
+        }
+        if (s->state == BT_PAIR_CONNECTING && s->peer_is_ble && s->has_peer &&
+            addr_eq(cc.peer_addr, s->peer)) {
+            if (cc.status != 0x00u) {
+                note(s, "le conn failed", cc.status);
+                link_failed(s, now_ms, cc.status);
+                return;
+            }
+            s->acl_handle = cc.handle;
+            s->state = BT_PAIR_AUTH;
+            s->encrypted = false;
+            note(s, "le connected", cc.handle);
+        }
+    }
 }
 
 static void on_disconnection_complete(bt_pair_session_t *s, const uint8_t *p, uint64_t now_ms) {
@@ -983,6 +1081,9 @@ void bt_pair_session_on_event(bt_pair_session_t *s, const uint8_t *evt, size_t l
         break;
     case HCI_EVT_DISCONNECTION_COMPLETE:
         if (plen >= 4u) on_disconnection_complete(s, p, now_ms);
+        break;
+    case HCI_EVT_LE_META:
+        on_le_meta(s, evt, len, now_ms);
         break;
     default:
         break;

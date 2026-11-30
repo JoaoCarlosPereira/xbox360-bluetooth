@@ -1,6 +1,7 @@
 #include <xsdk/plugin.h>
 #include "../hal/xbox360_usbd.h"
 #include "../hci/hci_core.h"
+#include "../hci/hci_le.h"
 #include "../transport/bt_usb_transport.h"
 #include "../manager/console_mailbox.h"
 #include "../manager/bt_phase1.h"
@@ -83,30 +84,61 @@ typedef uint32_t (*xam_input_get_state_fn)(uint32_t user_index, uint32_t flags, 
 static bt_ipc_state_t   g_ipc;
 static bt_pair_session_t g_session;
 
-static void notify_pad_edge(bool up, uint8_t player, bool *was_up) {
+static bt_pad_kind_t pad_kind_for_peer(const uint8_t peer[6], int slot) {
+    const bt_pad_kind_t live = bt_hid_link_kind(slot);
+    if (live != BT_PAD_DS4) return live;
+    const bt_paired_device_t *d = bt_manager_find_paired(&g_ipc, peer);
+    if (!d) return BT_PAD_DS4;
+    if (ds5_bt_name_matches(d->name)) return BT_PAD_DUALSENSE;
+    if (xbox_bt_name_matches(d->name)) return BT_PAD_XBOX_CLASSIC;
+    return BT_PAD_DS4;
+}
+
+static void notify_pad_edge(bool up, uint8_t player, bt_pad_kind_t kind, bool *was_up) {
     char text[64];
+    const bool ds5 = (kind == BT_PAD_DUALSENSE);
+    const bool xbox = (kind == BT_PAD_XBOX_CLASSIC || kind == BT_PAD_XBOX_BLE);
     if (!was_up || up == *was_up) return;
     if (up && player >= 1u && player <= 4u) {
-        static const char prefix[] = "DualShock 4 / Conectado no Jogador ";
-        memcpy(text, prefix, sizeof prefix - 1u);
-        text[sizeof prefix - 1u] = (char)('0' + player);
-        text[sizeof prefix] = '.';
-        text[sizeof prefix + 1u] = '\0';
+        if (ds5) {
+            static const char prefix[] = "DualSense / Conectado no Jogador ";
+            memcpy(text, prefix, sizeof prefix - 1u);
+            text[sizeof prefix - 1u] = (char)('0' + player);
+            text[sizeof prefix] = '.';
+            text[sizeof prefix + 1u] = '\0';
+        } else if (xbox) {
+            static const char prefix[] = "Xbox / Conectado no Jogador ";
+            memcpy(text, prefix, sizeof prefix - 1u);
+            text[sizeof prefix - 1u] = (char)('0' + player);
+            text[sizeof prefix] = '.';
+            text[sizeof prefix + 1u] = '\0';
+        } else {
+            static const char prefix[] = "DualShock 4 / Conectado no Jogador ";
+            memcpy(text, prefix, sizeof prefix - 1u);
+            text[sizeof prefix - 1u] = (char)('0' + player);
+            text[sizeof prefix] = '.';
+            text[sizeof prefix + 1u] = '\0';
+        }
     } else if (up) {
-        memcpy(text, "DualShock 4 / Conectado.", sizeof "DualShock 4 / Conectado.");
+        if (ds5) memcpy(text, "DualSense / Conectado.", sizeof "DualSense / Conectado.");
+        else if (xbox) memcpy(text, "Xbox / Conectado.", sizeof "Xbox / Conectado.");
+        else memcpy(text, "DualShock 4 / Conectado.", sizeof "DualShock 4 / Conectado.");
     } else {
-        memcpy(text, "DualShock 4 desconectado.", sizeof "DualShock 4 desconectado.");
+        if (ds5) memcpy(text, "DualSense desconectado.", sizeof "DualSense desconectado.");
+        else if (xbox) memcpy(text, "Xbox desconectado.", sizeof "Xbox desconectado.");
+        else memcpy(text, "DualShock 4 desconectado.", sizeof "DualShock 4 desconectado.");
     }
     if (notify_system(text)) *was_up = up;
 }
 
-/* Faixa quando cada DualShock entra ou sai. */
+/* Faixa quando cada controle entra ou sai. */
 static void notify_link_edge(void) {
     static bool was_up;
     static bool was_second;
     notify_pad_edge(g_session.state == BT_PAIR_CONNECTED && g_session.established,
-                    g_session.player, &was_up);
-    notify_pad_edge(g_session.second.established, g_session.second.player, &was_second);
+                    g_session.player, pad_kind_for_peer(g_session.peer, 0), &was_up);
+    notify_pad_edge(g_session.second.established, g_session.second.player,
+                    pad_kind_for_peer(g_session.second.peer, 1), &was_second);
 }
 static char             g_ini[INI_CAPACITY];
 static uint8_t          g_event[HCI_MAX_EVT_SIZE];
@@ -216,10 +248,47 @@ static int pair_send_cmd(void *ctx, uint16_t opcode, const uint8_t *params, uint
     return tr ? bt_usb_transport_send_command(tr, opcode, params, len) : -1;
 }
 
+static int ble_start_enc_cb(void *ctx, uint16_t acl_handle,
+                            const uint8_t rand8[8], uint16_t ediv,
+                            const uint8_t key16[16]) {
+    uint8_t p[28];
+    uint8_t len = hci_le_params_start_encryption(p, acl_handle, rand8, ediv, key16);
+    (void)ctx;
+    return len ? pair_send_cmd(NULL, HCI_OP_LE_START_ENCRYPTION, p, len) : -1;
+}
+
+static void ble_set_scan(bool enable) {
+    bt_usb_transport_t *tr = pair_transport();
+    if (!tr || !tr->has_local_ver || tr->local_ver.hci_version < 0x06u) return;
+    if (enable) {
+        uint8_t sp[7];
+        uint8_t slen = hci_le_params_set_scan(sp, true, 0x0060u, 0x0030u);
+        (void)bt_usb_transport_send_command(tr, HCI_OP_LE_SET_SCAN_PARAMS, sp, slen);
+    }
+    uint8_t en[2];
+    uint8_t elen = hci_le_params_scan_enable(en, enable, true);
+    (void)bt_usb_transport_send_command(tr, HCI_OP_LE_SET_SCAN_ENABLE, en, elen);
+}
+
+static void ble_ensure_events_enabled(void) {
+    static bool le_armed;
+    bt_usb_transport_t *tr = pair_transport();
+    if (le_armed || !tr || !g_session.adapter_ready || g_session.setup_pending != 0u) return;
+    le_armed = true;
+    if (!tr->has_local_ver || tr->local_ver.hci_version < 0x06u) return;
+    static const uint8_t mask_le[8] = { 0xFFu, 0xFFu, 0xFBu, 0xFFu, 0x07u, 0xF8u, 0xB7u, 0x20u };
+    uint8_t le_mask[8];
+    uint8_t len = hci_le_params_set_event_mask(le_mask);
+    (void)bt_usb_transport_send_command(tr, HCI_OP_SET_EVENT_MASK, mask_le, sizeof mask_le);
+    (void)bt_usb_transport_send_command(tr, HCI_OP_LE_SET_EVENT_MASK, le_mask, len);
+    xsdk_plugin_log("ble: LE Meta Event enabled (hci_ver=%u)", (unsigned)tr->local_ver.hci_version);
+}
+
 static int pair_start_inquiry(void *ctx, uint8_t units) {
     (void)ctx;
     bt_usb_transport_t *tr = pair_transport();
     const int rc = tr ? bt_usb_transport_start_inquiry(tr, units) : -1;
+    if (rc == 0) ble_set_scan(true);
     xsdk_plugin_log("scan: start rc=%d", rc);
     return rc;
 }
@@ -227,6 +296,7 @@ static int pair_start_inquiry(void *ctx, uint8_t units) {
 static int pair_stop_inquiry(void *ctx) {
     (void)ctx;
     bt_usb_transport_t *tr = pair_transport();
+    ble_set_scan(false);
     return tr ? bt_usb_transport_stop_inquiry(tr) : -1;
 }
 
@@ -805,13 +875,14 @@ static void pad_hooks_install(void) {
 
 /* Sink of x360_pad_inject: the slot is the state the hooks above hand to XamInput. */
 static void pad_write_slot(void *ctx, uint8_t user_index, const x360_gamepad_state_t *state) {
-    (void)ctx;
+    const int slot = ctx == (void *)1 ? 1 : 0;
     (void)state;
-    /* Transitions only, never per frame: bt_trace writes files. */
-    static int8_t last_user = -1;
-    if ((int8_t)user_index != last_user) {
-        last_user = (int8_t)user_index;
-        xsdk_plugin_log("pad: DS4 state on XInput user %u (hooks serve it)", (unsigned)user_index);
+    /* Transitions only, per slot, never per frame: bt_trace writes files. */
+    static int8_t last_user[2] = { -1, -1 };
+    if ((int8_t)user_index != last_user[slot]) {
+        last_user[slot] = (int8_t)user_index;
+        xsdk_plugin_log("pad: DS4 slot %d state on XInput user %u (hooks serve it)", slot,
+                        (unsigned)user_index);
     }
 }
 
@@ -843,6 +914,8 @@ static void pad_release_xam(void) {
 static void pad_unbind(void) {
     pad_release_xam();
     x360_pad_inject_drop(&g_pad);
+    memset(&g_pad_report, 0, sizeof g_pad_report);
+    g_pad_ps = false;
     g_guide_was_down = false;
     g_guide_latched = false;
     g_guide_last_ms = 0u;
@@ -900,26 +973,87 @@ static bool pad_bind(uint8_t player) {
     return true;
 }
 
+static bool g_ble_enc_notified[2];
+static bool g_ble_keys_saved[2];
+
+static bool has_nonzero_key(const uint8_t key[16]) {
+    for (int i = 0; i < 16; i++) {
+        if (key[i] != 0u) return true;
+    }
+    return false;
+}
+
+static bool start_ble_slot(int slot, uint16_t acl_handle, uint8_t peer_addr_type,
+                           const uint8_t peer[6]) {
+    bt_usb_transport_t *tr = pair_transport();
+    const uint8_t *local_bd = (tr && tr->has_bd_addr) ? tr->bd_addr.bd_addr : NULL;
+    const bt_paired_device_t *d = bt_manager_find_paired(&g_ipc, peer);
+    const uint8_t *ltk = (d && d->is_ble && has_nonzero_key(d->link_key)) ? d->link_key : NULL;
+    const uint16_t ediv = ltk ? d->ble_ediv : 0u;
+    const uint8_t *rand8 = ltk ? d->ble_rand : NULL;
+    g_ble_enc_notified[slot] = false;
+    g_ble_keys_saved[slot] = (ltk != NULL);
+    return bt_hid_link_start_ble(slot, acl_handle, HCI_LE_ADDR_PUBLIC, local_bd,
+                                 peer_addr_type, peer, ltk, ediv, rand8,
+                                 ble_start_enc_cb, NULL) == 0;
+}
+
+static void service_ble_slot(int slot, bool encrypted, uint8_t peer_addr_type,
+                             const uint8_t peer[6]) {
+    if (encrypted && !g_ble_enc_notified[slot]) {
+        g_ble_enc_notified[slot] = true;
+        bt_hid_link_on_ble_encrypted(slot);
+    }
+    if (!g_ble_keys_saved[slot]) {
+        uint8_t ltk[16], rand8[8];
+        uint16_t ediv = 0;
+        if (bt_hid_link_ble_bonded_keys(slot, ltk, &ediv, rand8)) {
+            g_ble_keys_saved[slot] = true;
+            if (bt_manager_set_ble_bond(&g_ipc, peer, peer_addr_type, ltk, ediv, rand8) >= 0) {
+                pair_persist(NULL, &g_ipc);
+                xsdk_plugin_log("ble: bonded LTK saved for slot %d", slot);
+            }
+        }
+    }
+}
+
 /* Plugin thread, every tick: mirrors the pairing session into XAM through x360_pad_inject. */
 static void pad_service(void) {
+    ble_ensure_events_enabled();
+    const bool ble_auth = g_session.peer_is_ble && g_session.state == BT_PAIR_AUTH &&
+                          g_session.acl_handle != 0 && g_session.acl_handle != 0xFFFFu;
     const bool authenticated = g_session.state == BT_PAIR_CONNECTED && g_session.established;
     if (g_session.player >= X360_PAD_PLAYER_MIN && g_session.player <= X360_PAD_PLAYER_MAX)
         g_pad_player = g_session.player;
+    if (ble_auth && !g_hid_up) {
+        if (start_ble_slot(0, g_session.acl_handle, g_session.peer_addr_type, g_session.peer))
+            g_hid_up = true;
+    }
     if (!authenticated) {
-        if (g_hid_up) {
+        if (g_hid_up && !ble_auth) {
             bt_hid_link_stop(0);
             g_hid_up = false;
+            g_ble_enc_notified[0] = false;
+            g_ble_keys_saved[0] = false;
         }
         pad_unbind();
         g_pad_logged_no_player = false;
         g_pad_bind_refused = false;
         return;
     }
-    /* O DS4 derruba o ACL se o HID não abrir. Isso não espera o jogador do XAM. */
-    if (!g_hid_up && g_session.encrypted &&
-        g_session.acl_handle != 0 && g_session.acl_handle != 0xFFFFu) {
-        if (bt_hid_link_start(0, g_session.acl_handle) == 0)
+    if (g_session.peer_is_ble) {
+        if (!g_hid_up && g_session.acl_handle != 0 && g_session.acl_handle != 0xFFFFu) {
+            if (start_ble_slot(0, g_session.acl_handle, g_session.peer_addr_type, g_session.peer))
+                g_hid_up = true;
+        }
+        if (g_hid_up) service_ble_slot(0, g_session.encrypted, g_session.peer_addr_type, g_session.peer);
+    } else if (!g_hid_up && g_session.encrypted &&
+               g_session.acl_handle != 0 && g_session.acl_handle != 0xFFFFu) {
+        /* O controle derruba o ACL se o HID não abrir. Isso não espera o jogador do XAM. */
+        if (bt_hid_link_start(0, g_session.acl_handle) == 0) {
+            bt_hid_link_set_kind(0, pad_kind_for_peer(g_session.peer, 0), g_pad_player);
             g_hid_up = true;
+        }
     }
     if (g_pad_player == 0u) {
         if (!g_pad_logged_no_player) {
@@ -939,8 +1073,11 @@ static void pad_service(void) {
             return;
         }
     }
+    const uint32_t prev_pkt = g_pad.packet;
     x360_pad_inject_publish(&g_pad, true, g_pad_player, &g_pad_report, g_pad_ps);
-    if (x360_pad_in_use(&g_pad_report)) bt_pair_session_note_use(&g_session, 0, now_ms());
+    /* Só conta uso quando o estado filtrado muda (imune a drift ou gatilho apoiado). */
+    if (prev_pkt != 0u && g_pad.packet != prev_pkt)
+        bt_pair_session_note_use(&g_session, 0, now_ms());
     /* O painel visível é o do perfil do controle oficial (usuário 0), não o do jogador 2. */
     const bool guide_down = g_pad_ps || g_pad2_ps;
     const uint32_t now = (uint32_t)now_ms();
@@ -967,6 +1104,8 @@ static void pad2_unbind(void) {
     g_pad2_bound_player = 0u;
     g_pad2_user = 0xFFu;
     x360_pad_inject_drop(&g_pad2);
+    memset(&g_pad2_report, 0, sizeof g_pad2_report);
+    g_pad2_ps = false;
 }
 
 static bool pad2_bind(uint8_t player) {
@@ -1007,23 +1146,41 @@ static bool pad2_bind(uint8_t player) {
 }
 
 static void pad2_service(void) {
+    const bool ble_auth = g_session.second.active && g_session.second.is_ble &&
+                          g_session.second.state == BT_PAIR_AUTH &&
+                          g_session.second.acl_handle != 0 && g_session.second.acl_handle != 0xFFFFu;
     const bool up = g_session.second.established;
     if (g_session.second.player >= X360_PAD_PLAYER_MIN &&
         g_session.second.player <= X360_PAD_PLAYER_MAX)
         g_pad2_player = g_session.second.player;
+    if (ble_auth && !g_pad2_hid) {
+        if (start_ble_slot(1, g_session.second.acl_handle, g_session.second.addr_type, g_session.second.peer))
+            g_pad2_hid = true;
+    }
     if (!up) {
-        if (g_pad2_hid) {
+        if (g_pad2_hid && !ble_auth) {
             bt_hid_link_stop(1);
             g_pad2_hid = false;
+            g_ble_enc_notified[1] = false;
+            g_ble_keys_saved[1] = false;
         }
         pad2_unbind();
         g_pad2_logged_no_player = false;
         g_pad2_bind_refused = false;
         return;
     }
-    if (!g_pad2_hid && g_session.second.encrypted &&
-        g_session.second.acl_handle != 0 && g_session.second.acl_handle != 0xFFFFu) {
-        if (bt_hid_link_start(1, g_session.second.acl_handle) == 0) g_pad2_hid = true;
+    if (g_session.second.is_ble) {
+        if (!g_pad2_hid && g_session.second.acl_handle != 0 && g_session.second.acl_handle != 0xFFFFu) {
+            if (start_ble_slot(1, g_session.second.acl_handle, g_session.second.addr_type, g_session.second.peer))
+                g_pad2_hid = true;
+        }
+        if (g_pad2_hid) service_ble_slot(1, g_session.second.encrypted, g_session.second.addr_type, g_session.second.peer);
+    } else if (!g_pad2_hid && g_session.second.encrypted &&
+               g_session.second.acl_handle != 0 && g_session.second.acl_handle != 0xFFFFu) {
+        if (bt_hid_link_start(1, g_session.second.acl_handle) == 0) {
+            bt_hid_link_set_kind(1, pad_kind_for_peer(g_session.second.peer, 1), g_pad2_player);
+            g_pad2_hid = true;
+        }
     }
     if (!g_layout_17559 || !g_bind_device) return;
     if (g_pad2_player == 0u) {
@@ -1044,8 +1201,10 @@ static void pad2_service(void) {
             return;
         }
     }
+    const uint32_t prev_pkt = g_pad2.packet;
     x360_pad_inject_publish(&g_pad2, true, g_pad2_player, &g_pad2_report, g_pad2_ps);
-    if (x360_pad_in_use(&g_pad2_report)) bt_pair_session_note_use(&g_session, 1, now_ms());
+    if (prev_pkt != 0u && g_pad2.packet != prev_pkt)
+        bt_pair_session_note_use(&g_session, 1, now_ms());
 }
 
 static void pad_setup(void) {

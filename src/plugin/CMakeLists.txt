@@ -12,13 +12,18 @@ add_library(bt360_proto OBJECT
     ../manager/bt_pair_session.c
     ../manager/bt_manager.c
     ../hid/ds4_bt.c
+    ../hid/ds5_bt.c
+    ../hid/xbox_bt.c
     ../hid/x360_pad_inject.c
     ../l2cap/l2cap.c
+    ../ble/ble_smp.c
+    ../ble/ble_hogp.c
     bt_hid_link.c
     ppc_detour.c
     ../hal/xbox360_usbd.c
     ../transport/bt_usb_transport.c
     ../hci/hci_core.c
+    ../hci/hci_le.c
 )
 
 target_include_directories(bt360_proto PRIVATE

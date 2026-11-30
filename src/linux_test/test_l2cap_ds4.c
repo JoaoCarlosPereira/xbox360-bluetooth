@@ -1,6 +1,7 @@
 #include "../chipset/rtl8761b.h"
 #include "../hci/hci_core.h"
 #include "../hid/ds4_bt.h"
+#include "../hid/ds5_bt.h"
 #include "../l2cap/l2cap.h"
 
 #include <assert.h>
@@ -229,9 +230,104 @@ static void test_rtl_fw_parser(void) {
     printf("[PASS] Realtek RTL8761BU EPATCH parser (%zu bytes, %zu chunks)\n", img.total_len, chunks);
 }
 
+static void test_dualsense_hid(void) {
+    /* Deteccao por nome */
+    assert(ds5_bt_name_matches("DualSense Wireless Controller"));
+    assert(ds5_bt_name_matches("DualSense Edge Wireless Controller"));
+    assert(ds5_bt_name_matches("dualsense"));
+    assert(!ds5_bt_name_matches("Wireless Controller"));
+    assert(!ds5_bt_name_matches("DualShock 4"));
+    assert(!ds5_bt_name_matches(NULL));
+
+    /* LEDs de jogador 1..4 */
+    assert(ds5_bt_player_leds(1u) == 0x04u);
+    assert(ds5_bt_player_leds(2u) == 0x0Au);
+    assert(ds5_bt_player_leds(3u) == 0x15u);
+    assert(ds5_bt_player_leds(4u) == 0x1Bu);
+
+    /* Relatorio estendido 0xA1 0x31 (layout DualSense: gatilhos antes dos botoes) */
+    uint8_t r31[79];
+    memset(r31, 0, sizeof(r31));
+    r31[0]  = 0xA1u; /* HIDP DATA | INPUT */
+    r31[1]  = 0x31u; /* DualSense BT extended report ID */
+    r31[2]  = 0x01u; /* seq_tag */
+    r31[3]  = 0x00u; /* LX full left -> -32768 */
+    r31[4]  = 0x00u; /* LY full up -> +32767 (Y-invert) */
+    r31[5]  = 0xFFu; /* RX full right -> +32512 */
+    r31[6]  = 0xFFu; /* RY full down -> -32512 (Y-invert) */
+    r31[7]  = 0x55u; /* L2 analog */
+    r31[8]  = 0xAAu; /* R2 analog */
+    r31[9]  = 0x42u; /* seq_number */
+    r31[10] = 0x80u | 0x02u; /* Triangle (Y) + D-pad Right (2) */
+    r31[11] = 0x02u | 0x10u | 0x40u; /* R1 + Create (Back) + L3 */
+    r31[12] = 0x01u; /* PS (Guide) */
+
+    x360_gamepad_state_t gp;
+    assert(ds5_bt_parse_hidp_report(r31, sizeof(r31), &gp) == 0);
+    assert(gp.thumb_lx == -32768);
+    assert(gp.thumb_ly == 32767);
+    assert(gp.thumb_rx > 32000);
+    assert(gp.thumb_ry < -32000);
+    assert(gp.left_trigger == 0x55u);
+    assert(gp.right_trigger == 0xAAu);
+    assert((gp.buttons & X360_BTN_Y) != 0);
+    assert((gp.buttons & X360_BTN_DPAD_RIGHT) != 0);
+    assert((gp.buttons & X360_BTN_RIGHT_SHOULDER) != 0);
+    assert((gp.buttons & X360_BTN_BACK) != 0);
+    assert((gp.buttons & X360_BTN_LEFT_THUMB) != 0);
+    assert((gp.buttons & X360_BTN_GUIDE) != 0);
+
+    /* Relatorio basico 0xA1 0x01 (fallback antes da ativacao de 0x31) */
+    uint8_t r01[11];
+    memset(r01, 0, sizeof(r01));
+    r01[0]  = 0xA1u;
+    r01[1]  = 0x01u;
+    r01[2]  = 0x80u;
+    r01[3]  = 0x80u;
+    r01[4]  = 0x80u;
+    r01[5]  = 0x80u;
+    r01[6]  = 0x20u | 0x08u; /* Cross (A) + hat neutral */
+    r01[7]  = 0x20u;         /* Options (Start) */
+    r01[9]  = 0x33u;         /* L2 */
+    r01[10] = 0xCCu;         /* R2 */
+    assert(ds5_bt_parse_hidp_report(r01, sizeof(r01), &gp) == 0);
+    assert((gp.buttons & X360_BTN_A) != 0);
+    assert((gp.buttons & X360_BTN_START) != 0);
+    assert(gp.left_trigger == 0x33u);
+    assert(gp.right_trigger == 0xCCu);
+
+    /* Quadro de saida 0x31 (79 bytes com motores, LED e CRC32 IEEE) */
+    uint8_t out[DS5_BT_OUTPUT_REPORT_LEN];
+    assert(ds5_bt_build_output_report(out, sizeof(out) - 1u, 0, 1, 2, 0, 0, 0, 0, false) == 0u);
+    assert(ds5_bt_build_output_report(out, sizeof(out), 3u, 0x40u, 0xC0u,
+                                      ds5_bt_player_leds(2u), 0x00u, 0x80u, 0x00u, true) == DS5_BT_OUTPUT_REPORT_LEN);
+    assert(out[0] == 0xA2u);
+    assert(out[1] == 0x31u);
+    assert(out[2] == 0x30u); /* seq 3 << 4 */
+    assert(out[3] == 0x10u); /* DS_OUTPUT_TAG */
+    assert(out[4] == 0x03u); /* rumble + haptics */
+    assert(out[5] == 0x14u); /* lightbar + player LEDs */
+    assert(out[6] == 0x40u); /* small/right motor */
+    assert(out[7] == 0xC0u); /* large/left motor */
+    assert(out[42] == 0x02u);
+    assert(out[45] == 0x02u);
+    assert(out[47] == 0x0Au); /* player 2 LEDs */
+    assert(out[49] == 0x80u); /* green lightbar */
+
+    /* Valida CRC32 IEEE (0xA2 + bytes 1..74) gravado em out[75..78] */
+    uint8_t check[DS5_BT_OUTPUT_REPORT_LEN];
+    memcpy(check, out, sizeof(check));
+    check[75] = check[76] = check[77] = check[78] = 0u;
+    ds5_bt_seal_output(check);
+    assert(memcmp(out + 75, check + 75, 4u) == 0);
+
+    printf("[PASS] DualSense (PS5) BT 0x01/0x31 parser + 0x31 output/rumble/CRC32\n");
+}
+
 int main(void) {
     test_l2cap_and_ds4();
     test_ds4_rumble_report();
+    test_dualsense_hid();
     test_rtl_fw_synthetic();
     test_rtl_fw_parser();
     return 0;
