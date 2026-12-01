@@ -1,0 +1,75 @@
+name: Hardware Compatibility Report
+description: Report test results for a USB Bluetooth dongle and/or controller on a real Xbox 360
+title: "[Hardware] <Dongle> + <Controller>"
+labels: ["hardware-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing **xbox360-bluetooth** on real hardware! Fill out the details below so we can update the compatibility matrix and fix any adapter or controller quirks.
+
+  - type: dropdown
+    id: overall-result
+    attributes:
+      label: Overall Result
+      options:
+        - "Worked fully (pairing + gameplay + rumble + reconnect)"
+        - "Partially worked (describe issues below)"
+        - "Adapter detected, controller failed to pair/connect"
+        - "Adapter not detected / failed to initialize"
+    validations:
+      required: true
+
+  - type: input
+    id: dongle
+    attributes:
+      label: USB Bluetooth Adapter (Brand / Model / Chipset)
+      description: "Include VID:PID if known (e.g., from Linux `lsusb` or Windows Device Manager)."
+      placeholder: "e.g. TP-Link UB500 (2357:0604) / Generic CSR8510 (0A12:0001)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: controller
+    attributes:
+      label: Controller Model
+      options:
+        - "Sony DualShock 4 (PS4)"
+        - "Sony DualSense (PS5)"
+        - "Xbox One S (Bluetooth)"
+        - "Xbox Elite Series 2"
+        - "Xbox Series X|S"
+        - "Multiple controllers simultaneously (list in notes)"
+        - "Other (specify in notes)"
+    validations:
+      required: true
+
+  - type: input
+    id: console-setup
+    attributes:
+      label: Console & Exploit Setup
+      placeholder: "e.g. Xbox 360 Slim / E, RGH3 or ABadAvatar + XeUnshackle, Kernel 17559, Aurora"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: features-tested
+    attributes:
+      label: What worked?
+      options:
+        - label: Adapter initialized ("Adaptador Bluetooth pronto")
+        - label: Controller found during scan (BTManager)
+        - label: Pairing succeeded
+        - label: Buttons, sticks, and triggers work in Aurora / games
+        - label: Rumble / vibration works
+        - label: Auto-reconnect after reboot works
+        - label: 2 Bluetooth controllers simultaneously
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Details, Issues & Logs
+      description: "Mention any quirks, controller firmware version (especially for Xbox controllers 5.11+ BLE), or attach/paste relevant lines from your USB log if available."
+      placeholder: "Any extra details or error messages shown on screen..."
+    validations:
+      required: false

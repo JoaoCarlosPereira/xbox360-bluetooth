@@ -1,92 +1,134 @@
-# Bluetooth no Xbox 360
+> 🇧🇷 **[Leia em Português](README.pt-BR.md)**
 
-Este projeto liga controles Bluetooth (**DualShock 4 / PS4**, **DualSense / PS5** e controles da família **Xbox One S / Elite 2 / Xbox Series X|S**) no Xbox 360 por um adaptador Bluetooth USB. O console passa a enxergar o controle como um controle de Xbox: a Aurora e os jogos recebem os botões, os analógicos, os gatilhos e a vibração. Até dois controles Bluetooth funcionam ao mesmo tempo. O controle original do Xbox, quando está ligado, continua no jogador 1.
+# Xbox 360 Native USB Bluetooth (`xbox360-bluetooth`)
 
-A pasta [`xbox/`](xbox/) já traz os arquivos prontos. Não é preciso compilar nada para usar no console.
+[![Platform](https://img.shields.io/badge/Platform-Xbox%20360%20(PowerPC)-107C10?logo=xbox)](docs/xbox360-usb.md)
+[![Language](https://img.shields.io/badge/Language-C11%20(zero--alloc%2C%20zero--FPU)-00599C?logo=c)](src/README.md)
+[![Controllers](https://img.shields.io/badge/Controllers-PS4%20%7C%20PS5%20%7C%20Xbox%20BT-blue)](#controller-compatibility)
+[![Community Testers Welcome](https://img.shields.io/badge/Testers-Welcome!-orange)](https://github.com/JoaoCarlosPereira/xbox360-bluetooth/issues/new?template=hardware-report.yml)
 
-## O que dá para fazer
+**Use PlayStation (DualShock 4 / DualSense) and modern Xbox (One S / Elite 2 / Series X\|S) Bluetooth controllers on a modded Xbox 360 with a cheap $5 USB Bluetooth dongle — no Brook Wingman or external converter required.**
 
-- Parear controles **DualShock 4 (PS4)**, **DualSense (PS5)** ou da família **Xbox (One S / Elite 2 / Series X|S)** pelo aplicativo Bluetooth e usá-los na Aurora e nos jogos.
-- Jogar com até dois controles Bluetooth ao mesmo tempo, cada um num jogador (inclusive misturando modelos, como um DualShock 4 + um DualSense ou Xbox).
-- Guardar até quatro controles pareados. Nos próximos boots, o controle gravado reconecta ao ligar (botão PS ou Xbox).
-- Manter o controle original do Xbox 360 no jogador 1 e deixar os controles Bluetooth nos jogadores seguintes.
-- Encaminhar a vibração que o jogo pede para os controles Bluetooth.
-- Pedir o guia do Xbox pelo botão PS (ou botão Xbox).
-- Achar qual controle é qual: LB e, no controle Bluetooth, segurar SHARE / Create / View.
-- Trocar o jogador, desconectar ou esquecer um controle pela tela Bluetooth.
-- Desligar sozinho um controle Bluetooth parado por 15 minutos. O botão PS/Xbox liga de novo.
+`xbox360-bluetooth` is an open-source, from-scratch Bluetooth stack (USB HCI + L2CAP HID + BLE/HOGP) written in pure C11 for the Xbox 360 kernel. It runs as a resident **DashLaunch plugin** (`bt360_proto.xex`) paired with a native 720p **UI app** (`BTManager.xex`) for Aurora. Games and Aurora see your Bluetooth controllers as native Xbox 360 gamepads with full analog sticks, triggers, Guide button, and rumble.
 
-## Requisitos
+> **Ready-to-use binaries** are included in the [`xbox/`](xbox/) folder — no compilation needed to try it on your console.
 
-- Xbox 360 com ABadAvatar, XeUnshackle, DashLaunch e Aurora. O teste foi feito no kernel retail `2.0.17559.0`.
-- Disco USB em FAT32, o mesmo de onde a Aurora abre.
-- Adaptador Bluetooth USB padrão (`0xE0/0x01/0x01`).
-  - **Validado no Xbox 360:** UGREEN `2B89:8761` (Realtek RTL8761BU).
-  - **Suporte genérico ativo (em validação pela comunidade):** dongles baratos Plug & Play sem firmware externo (CSR8510 / clones `0A12:0001`, Barrot `33FA:0010`, Actions `10D7:B012`) e outras marcas com chip Realtek RTL8761B/BU/A ou RTL8821C (como TP-Link UB500, Orico, Baseus e genéricos `0BDA:8771`). Adaptadores Intel (`8087:*`) não são suportados.
-- Um ou dois controles Bluetooth suportados: **DualShock 4 (PS4)**, **DualSense (PS5)** ou **Xbox One S / Elite 2 / Xbox Series X|S** (BR/EDR e BLE/HOGP em adaptadores BT 4.0+).
-- O controle original é opcional depois do pareamento. Na tela nativa de perfil ("Entrar") ele ainda é o caminho seguro: essa tela está em confirmação nesta versão.
+---
 
-Deixe de fora, ao mesmo tempo, o hiddriver360 e o X360Remap. Os dois também injetam controle e disputam a mesma leitura.
+## Features
 
-## Arquivos prontos
+- **Modern wireless controllers on Xbox 360:** Supports **DualShock 4 (PS4)**, **DualSense (PS5)**, and **Xbox One S / Elite 2 / Series X\|S** (both BR/EDR and BLE/HOGP).
+- **2 simultaneous Bluetooth controllers:** Play local multiplayer with two Bluetooth controllers at once (even mixed models, e.g. a DualShock 4 + DualSense or Xbox controller).
+- **Original Xbox 360 controller stays on Player 1:** When plugged in or synced, your stock 360 controller stays isolated on P1 while Bluetooth controllers automatically take the next available player slots.
+- **Auto-reconnect on boot:** Stores up to 4 paired controllers and their Link Keys in `Usb:\bt_devices.ini`. On subsequent boots, just press the PS or Xbox button to reconnect — no need to reopen the app.
+- **Native Rumble & Guide Button:** In-game vibration is forwarded directly to Bluetooth controllers, and the PS / Xbox button triggers the Xbox Guide.
+- **Native 720p Companion App (`BTManager.xex`):** Pair, disconnect, swap player slots, identify controllers (`LB` + hold `SHARE` / `Create` / `View`), or forget devices right from Aurora.
+- **Auto-sleep:** Idle Bluetooth controllers automatically power off after 15 minutes to save battery.
 
-Baixe a pasta [`xbox/`](xbox/) deste repositório. São quatro arquivos:
+---
 
-| Arquivo | Tamanho | Para onde vai no Xbox |
+## Hardware Compatibility (Call for Community Testers!)
+
+> **Help expand the compatibility list!** If you test a dongle or controller on real Xbox 360 hardware, please submit a quick **[Hardware Compatibility Report](https://github.com/JoaoCarlosPereira/xbox360-bluetooth/issues/new?template=hardware-report.yml)** (takes 30 seconds).
+
+### Controllers
+
+| Controller | Protocol | Status |
+| :--- | :--- | :--- |
+| **Sony DualShock 4 (PS4)** | Classic BT (BR/EDR) | ✅ **Validated on real Xbox 360 hardware** (pairing, 2x simultaneous, rumble, auto-reconnect) |
+| **Sony DualSense (PS5)** | Classic BT (BR/EDR) | 🧪 **Implemented & unit-tested** — awaiting real-console confirmation |
+| **Xbox One S / Elite 2 / Series X\|S** | BR/EDR & BLE/HOGP (BT 4.0+ dongle required for BLE / fw `5.11+`) | 🧪 **Implemented & unit-tested** — awaiting real-console confirmation |
+
+### USB Bluetooth Dongles (`0xE0/0x01/0x01`)
+
+| Adapter / Chipset | VID:PID | External Firmware Needed? | Status |
+| :--- | :--- | :--- | :--- |
+| **UGREEN (Realtek RTL8761BU)** | `2B89:8761` | Yes (`rtl8761bu_fw.bin` included in `xbox/`) | ✅ **Validated on real Xbox 360 hardware** |
+| **TP-Link UB500 / Orico / Baseus / Generic (RTL8761BU / RTL8761B / RTL8821C)** | `2357:0604`, `0BDA:8771`, etc. | Yes (`Usb:\bt_fw\` or `Usb:\`) | 🧪 **Supported (same chipset family)** — needs community test |
+| **CSR8510 A10 & generic clones** | `0A12:0001` | **No** (Plug & Play) | 🧪 **Generic support active** — needs community test |
+| **Barrot BR8051 / BR8554 / BR8654 (BT 5.3/5.4)** | `33FA:0010` | **No** (Plug & Play) | 🧪 **Generic support active** — needs community test |
+| **Actions ATS2851 (BT 5.3)** | `10D7:B012` | **No** (Plug & Play) | 🧪 **Generic support active** — needs community test |
+| **Intel (AX200 / AX210 / 8265)** | `8087:*` | Yes (`.sfi`/`.ddc`) | ❌ **Not supported** (explicitly rejected) |
+
+---
+
+## Requirements
+
+- Modded Xbox 360 running **DashLaunch + Aurora** (tested on retail kernel `2.0.17559.0` with **ABadAvatar + XeUnshackle**).
+- FAT32 USB drive (the same drive Aurora boots from).
+- A standard USB Bluetooth adapter (`0xE0/0x01/0x01`).
+- **Disable conflicting input plugins:** Do **not** run `hiddriver360` or `X360Remap` at the same time — they hook the same XamInput calls and will conflict.
+
+---
+
+## Installation
+
+Download the 4 files from the [`xbox/`](xbox/) folder:
+
+| File | Size | Destination on Xbox 360 |
 | :--- | ---: | :--- |
-| `bt360_proto.xex` | 172032 | `Usb:\Apps\BTManager\` |
-| `BTManager.xex` | 1310720 | `Usb:\Apps\BTManager\` |
-| `rtl8761bu_fw.bin` | 44484 | raiz de `Usb:\` |
-| `rtl8761bu_config.bin` | 6 | raiz de `Usb:\` |
+| `bt360_proto.xex` | 172,032 B | `Usb:\Apps\BTManager\` |
+| `BTManager.xex` | 1,310,720 B | `Usb:\Apps\BTManager\` |
+| `rtl8761bu_fw.bin` | 44,484 B | `Usb:\bt_fw\` or root `Usb:\` *(Realtek only)* |
+| `rtl8761bu_config.bin` | 6 B | `Usb:\bt_fw\` or root `Usb:\` *(Realtek only)* |
 
-Os dois `.bin` são o firmware público do RTL8761BU (`rtl_bt/rtl8761bu_fw.bin` e `rtl8761bu_config.bin` do linux-firmware), sem alteração. O plugin procura o firmware primeiro em `Usb:\bt_fw\` e depois na raiz `Usb:\` (`\Device\Mass0\`). Adaptadores que não precisam de firmware externo (CSR8510, Barrot, Actions) funcionam sem copiar os `.bin`.
+> The two `.bin` files are unmodified public Linux firmware blobs (`linux-firmware` `rtl_bt/rtl8761bu_*`). Plug & Play adapters (**CSR8510**, **Barrot**, **Actions**) do **not** need any `.bin` files.
 
-O `bt360_proto.xex` sobe com o console e fica residente. O `BTManager.xex` é o aplicativo "Bluetooth" que a Aurora abre quando você quer parear, desconectar ou esquecer.
+### Steps
 
-## Instalação
+1. **(Realtek dongles only)** Copy `rtl8761bu_fw.bin` and `rtl8761bu_config.bin` to `Usb:\bt_fw\` (or the root of `Usb:\`). Skip this step for CSR8510 / Barrot / Actions dongles.
+2. Copy `bt360_proto.xex` and `BTManager.xex` to `Usb:\Apps\BTManager\`.
+3. Add the plugin to an open slot in your DashLaunch `launch.ini`:
+   ```ini
+   [Plugins]
+   plugin1 = Usb:\Apps\BTManager\bt360_proto.xex
+   ```
+   *(If `plugin1` is already taken, use `plugin2`–`plugin5`.)*
+4. Plug your USB Bluetooth dongle into any USB port on the Xbox 360 and leave it connected.
+5. Boot your console normally into **Aurora**.
+6. Wait ~15 seconds on Aurora. Your USB drive will blink once as the plugin re-arms the USB bus so the kernel hands over the already-connected dongle. Wait for the **"Adaptador Bluetooth pronto"** notification.
+7. Launch the **Bluetooth** app (`BTManager.xex`) from Aurora.
 
-1. No computador, se o seu adaptador usar chip **Realtek** (como UGREEN RTL8761BU, TP-Link UB500 ou genéricos `0BDA:8771`), copie os `.bin` correspondentes para `Usb:\bt_fw\` (ou para a raiz do disco USB). Para adaptadores **CSR8510**, **Barrot** ou **Actions**, pule este passo.
-2. Copie os dois `.xex` para `Usb:\Apps\BTManager\`. Crie a pasta se ela não existir.
-3. No `launch.ini` que o DashLaunch já lê, na seção `[Plugins]`, use um slot livre:
+> **Note:** `bt360_proto.xex` is loaded on full boot (updating it requires a reboot). `BTManager.xex` can be updated and relaunched anytime without rebooting.
 
-```ini
-[Plugins]
-plugin1 = Usb:\Apps\BTManager\bt360_proto.xex
-```
+---
 
-Se `plugin1` já aponta para outro plugin seu, use `plugin2`, `plugin3`, `plugin4` ou `plugin5`. Mantenha os plugins que você já usa.
+## Pairing a Controller
 
-4. Conecte o adaptador Bluetooth USB em qualquer porta USB e deixe-o ligado.
-5. Ligue o Xbox pelo ABadAvatar, como de costume, e espere a Aurora abrir.
-6. Fique na Aurora por cerca de 15 segundos. O disco USB pisca uma vez: o plugin rearma o barramento USB para o kernel entregar o adaptador que já estava conectado. Espere o aviso "Adaptador Bluetooth pronto".
-7. Na Aurora, abra o aplicativo Bluetooth.
+1. Open **BTManager** in Aurora and switch to the **Buscar (Search)** tab.
+2. Put your controller into pairing mode (LED blinking rapidly):
+   - **PS4 (DualShock 4):** Hold **SHARE + PS**.
+   - **PS5 (DualSense):** Hold **Create + PS**.
+   - **Xbox (One S / Elite 2 / Series X\|S):** Turn it on and hold the top **Sync** button.
+3. Press **Y** to scan (~60 seconds; scans both Classic BT and BLE simultaneously on BT 4.0+ adapters).
+4. Select your controller from the list and press **A** to pair.
 
-O plugin só entra na memória num boot completo. Trocar o `bt360_proto.xex` pede desligar e ligar de novo. O `BTManager.xex` atualiza ao sair com B e abrir o aplicativo outra vez.
+Once paired, the controller address and Link Key are saved to `Usb:\bt_devices.ini`. Next time you boot the Xbox 360, just turn on your controller — it will reconnect automatically.
 
-## Parear um controle Bluetooth
+---
 
-1. No aplicativo, abra a aba **Buscar**.
-2. Coloque o controle em modo de pareamento até o LED piscar rápido:
-   - **PS4 (DualShock 4):** segure **SHARE + PS**.
-   - **PS5 (DualSense):** segure **Create + PS**.
-   - **Xbox (One S / Elite 2 / Series X|S):** ligue o controle e segure o botão **Sync** (na parte superior).
-3. Aperte **Y**. A busca dura cerca de um minuto (em adaptadores BT 4.0+ busca controles Clássicos e BLE ao mesmo tempo).
-4. Selecione o controle encontrado e aperte **A**.
+## Known Limitations
 
-O aviso de pareamento confirma o jogador atribuído. O endereço e as chaves ficam em `Usb:\bt_devices.ini`, criado pelo plugin. Nos boots seguintes, basta ligar o controle gravado: ele conecta sem abrir o aplicativo.
+- **Gamepads only:** Keyboards, mice, and Bluetooth headsets are not supported.
+- **Max 2 active BT controllers** simultaneously (4 saved in memory).
+- **Native Profile Sign-In screen ("Sign In") & Guide HUD:** Keystroke injection (`XamInputGetKeystroke`) for native system menus is still being confirmed on hardware; if a BT controller doesn't navigate the profile picker, use an original 360 controller to exit that screen.
+- **One-time USB bus re-arm:** Happens ~15 seconds after Aurora loads (USB devices briefly disconnect and reconnect once). Leave both the USB drive and Bluetooth dongle plugged in.
+- **Missing Realtek firmware:** If a Realtek dongle requires external firmware and the `.bin` files are missing, the plugin displays `"Firmware do adaptador ausente no USB."`.
 
-Com dois controles Bluetooth já ligados, a tela avisa "Limite de 2 controles BT ativos. Desconecte um primeiro." Desconecte um em Controles (X) para conectar outro que já esteja guardado. Um quinto controle novo é recusado.
+---
 
-## Limitações
+## Technical Architecture
 
-- Esta versão atende **DualShock 4 (PS4)**, **DualSense (PS5)** e controles Bluetooth da família **Xbox (One S / Elite 2 / Series X|S)** em adaptadores Bluetooth USB padrão (`0xE0/0x01/0x01`). Teclado, mouse, fone e adaptadores Intel (`8087:*`) ficam de fora.
-- **Status de validação:** DualShock 4 validado no console; **DualSense (PS5)** e **Xbox (BR/EDR e BLE/HOGP)** foram implementados e validados na suíte de testes automatizados e aguardam validação em hardware real pela comunidade. Controles Xbox BLE (Series X|S e One S/Elite 2 com firmware `5.11+`) exigem adaptador Bluetooth 4.0+.
-- Até dois controles Bluetooth ficam ligados ao mesmo tempo. A biblioteca guarda quatro.
-- Com o controle original ligado, ele permanece isolado no jogador 1 e os controles Bluetooth ocupam os jogadores seguintes (cada controle comanda apenas o seu próprio jogador).
-- A tela nativa de perfil ("Entrar") e o guia do sistema pedem tecla, e esse caminho está nesta versão ainda sem um boot de confirmação. Se o controle Bluetooth não mover essa lista, use o controle original para sair dela.
-- O rearme do USB acontece uma vez, cerca de 15 segundos depois que a Aurora está na tela. Nesse instante os dispositivos USB caem e voltam. Deixe o adaptador e o disco no lugar.
-- Em adaptadores Realtek que exigem patch externo, sem os `.bin` em `Usb:\bt_fw\` (ou na raiz) o plugin avisa `"Firmware do adaptador ausente no USB."`.
+For developers, reverse engineers, and contributors:
 
-## Código e notas de desenvolvimento
+- **Pure C11, zero `malloc`, zero FPU/VMX:** Built with `xsdk-gcc` targeting Big-Endian PowerPC (`xboxkrnl.exe` retail `17559`), avoiding floating-point and VMX registers inside kernel/interrupt hooks.
+- **Direct Kernel USB Transport:** Talks directly to `xboxkrnl.exe` `Usbd*` ordinals (`740–759`) with `UsbTrb` / `UsbControlTrb`, Interrupt IN event reassembly, and Bulk ACL transfer.
+- **Custom Protocol Stack:** Implements HCI, SSP (`NoInputNoOutput`), Link Key persistence, Realtek EPATCH v1 firmware uploader, L2CAP HID (`PSM 0x0011` / `0x0013`), and BLE/HOGP.
+- **Hybrid Plugin + IPC UI:** `bt360_proto.xex` runs resident in memory; `BTManager.xex` communicates with it via a lightweight IPC mailbox and renders a 720p UI over `xsdk`.
 
-Quem for alterar o projeto parte de [`src/`](src/README.md). O handoff do que o console já mostrou está em [`STATUS.md`](STATUS.md). A pesquisa de USB, HCI e arquitetura está em [`docs/`](docs/feasibility.md).
+Explore the codebase and docs:
+- Source code & build guide: [`src/README.md`](src/README.md)
+- System architecture: [`docs/architecture.md`](docs/architecture.md)
+- Xbox 360 USB kernel internals: [`docs/xbox360-usb.md`](docs/xbox360-usb.md)
+- USB Bluetooth HCI & chipset compatibility: [`docs/bluetooth-hci.md`](docs/bluetooth-hci.md) · [`docs/compatibility.md`](docs/compatibility.md)
+- Development handoff & test log: [`STATUS.md`](STATUS.md)
