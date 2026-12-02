@@ -279,13 +279,13 @@ function Ftp-DownloadOptional([string]$BaseUrl, [string]$RemotePath, [string]$Us
 }
 
 function Install-ViaFtp([hashtable]$Files) {
-    $ip = (Read-Host (Msg 'Xbox 360 IP address (e.g. 192.168.1.100)' 'IP do Xbox 360 (ex.: 192.168.2.184)')).Trim()
+    $ip = ("$(Read-Host (Msg 'Xbox 360 IP address (e.g. 192.168.1.100)' 'IP do Xbox 360 (ex.: 192.168.2.184)'))").Trim()
     if (-not $ip) { Write-Host (Msg 'Cancelled.' 'Cancelado.'); return }
-    $portIn = (Read-Host (Msg 'FTP port [21]' 'Porta FTP [21]')).Trim()
+    $portIn = ("$(Read-Host (Msg 'FTP port (Enter = 21)' 'Porta FTP (Enter = 21)'))").Trim()
     $port = if ($portIn -match '^\d+$') { [int]$portIn } else { 21 }
-    $userIn = (Read-Host (Msg 'FTP username [xboxftp]' 'Usuario FTP [xboxftp]')).Trim()
+    $userIn = ("$(Read-Host (Msg 'FTP username (Enter = xboxftp)' 'Usuario FTP (Enter = xboxftp)'))").Trim()
     $user = if ($userIn) { $userIn } else { 'xboxftp' }
-    $passIn = (Read-Host (Msg 'FTP password [xboxftp]' 'Senha FTP [xboxftp]')).Trim()
+    $passIn = ("$(Read-Host (Msg 'FTP password (Enter = xboxftp)' 'Senha FTP (Enter = xboxftp)'))").Trim()
     $pass = if ($passIn) { $passIn } else { 'xboxftp' }
 
     $baseUrl = "ftp://${ip}:${port}"
