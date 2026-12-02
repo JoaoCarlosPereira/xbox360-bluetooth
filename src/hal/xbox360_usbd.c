@@ -687,9 +687,9 @@ int x360_usbd_resolve_ordinals(void) {
     set_status(BT_USB_STAGE_WAITING, 0);
     usb_krnl = krnl;
     register_driver_fn = (void (*)(usb_driver_17559_t *))register_driver;
-    /* The driver is registered inside x360_usbd_enumerate_adapter, after Aurora
-     * is the running title. Registering here never re-offers the dongle. */
-    xsdk_plugin_log("usb: ordinals ready; bus reset waits until Aurora is the running title");
+    /* The driver is registered inside x360_usbd_enumerate_adapter, after a
+     * non-boot title has settled. Registering here never re-offers the dongle. */
+    xsdk_plugin_log("usb: ordinals ready; bus reset waits for settled title");
     return 0;
 }
 

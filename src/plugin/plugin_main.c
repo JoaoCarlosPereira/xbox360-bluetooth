@@ -57,7 +57,8 @@ static void sleep_ms(uint32_t ms) {
 /* A faixa é do XNotify, numa thread curta de título. O arquivo fica só como cópia.
  * A thread que pagina o controle não chama o XAM. */
 #define ADAPTER_NOT_FOUND_TICKS  150u /* 15 s of 100 ms polls without a Bluetooth adapter */
-#define AURORA_SETTLE_TICKS      150u /* 15 s with Aurora as the running title */
+#define TITLE_SETTLE_TICKS       150u /* 15 s on the same settled dashboard/title */
+#define BTMANAGER_SETTLE_TICKS    30u /* 3 s when BTManager.xex is opened directly */
 #define NOTICE_FILE "\\Device\\Mass0\\bt360_notice.txt"
 
 static void notice_write(const char *text);
@@ -1452,12 +1453,11 @@ static void copy_running_title(char *out, size_t cap) {
     out[n] = '\0';
 }
 
-static bool title_is_aurora(const char *name) {
-    static const char needle[] = "aurora";
-    for (size_t i = 0; name[i] != '\0'; i++) {
+static bool name_contains_ci(const char *haystack, const char *needle) {
+    for (size_t i = 0; haystack[i] != '\0'; i++) {
         size_t j = 0;
         while (needle[j] != '\0') {
-            char c = name[i + j];
+            char c = haystack[i + j];
             if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
             if (c != needle[j]) break;
             j++;
@@ -1467,9 +1467,25 @@ static bool title_is_aurora(const char *name) {
     return false;
 }
 
-/* One silent bus reset once Aurora has been the running title for AURORA_SETTLE_TICKS.
- * Returns true after that reset has returned. No log while the bus is down. */
-static bool aurora_bus_reset(int ordinal_rc) {
+/* Transient boot/exploit executables where resetting the USB bus can drop the exploit drive. */
+static bool title_is_transient_boot(const char *name) {
+    static const char *const k_boot[] = {
+        "bootanim",
+        "xeunshackle",
+        "badupdate",
+        "badavatar",
+        "freemyxe",
+    };
+    if (name[0] == '\0') return true;
+    for (size_t i = 0; i < sizeof k_boot / sizeof k_boot[0]; i++) {
+        if (name_contains_ci(name, k_boot[i])) return true;
+    }
+    return false;
+}
+
+/* One silent bus reset once a non-boot title (Aurora, default.xex, dash.xex, BTManager.xex, etc.)
+ * has been the running title stably. Returns true after that reset has returned. */
+static bool title_bus_reset(int ordinal_rc) {
     static bool done;
     static uint32_t stable;
     static char seen[40];
@@ -1479,17 +1495,21 @@ static bool aurora_bus_reset(int ordinal_rc) {
     copy_running_title(name, sizeof name);
     if (name[0] != '\0' && memcmp(name, seen, sizeof name) != 0) {
         memcpy(seen, name, sizeof name);
+        stable = 0;
         xsdk_plugin_log("usb: title %s", name);
     }
-    if (!title_is_aurora(name)) {
+    if (title_is_transient_boot(name)) {
         stable = 0;
         return false;
     }
-    if (++stable < AURORA_SETTLE_TICKS) return false;
-    xsdk_plugin_log("usb: Aurora is the running title; resetting the bus");
+    const uint32_t target = name_contains_ci(name, "btmanager")
+                                ? BTMANAGER_SETTLE_TICKS
+                                : TITLE_SETTLE_TICKS;
+    if (++stable < target) return false;
+    xsdk_plugin_log("usb: title %s settled; resetting the bus", name);
     const int rc = x360_usbd_enumerate_adapter();
     done = true;
-    xsdk_plugin_log("usb: bus reset after Aurora rc=%d", rc);
+    xsdk_plugin_log("usb: bus reset after %s rc=%d", name, rc);
     return true;
 }
 
@@ -1521,7 +1541,7 @@ void plugin_main(HANDLE module) {
     g_layout_17559 = rc == 0 && XboxKrnlVersion->build == KERNEL_BUILD_17559;
     if (g_layout_17559)
         g_bind_device = (xam_user_bind_device_callback_fn)(uintptr_t)XAM_USER_BIND_DEVICE_CALLBACK_17559;
-    xsdk_plugin_log("usb: ordinal result=%d; bus reset waits for Aurora", rc);
+    xsdk_plugin_log("usb: ordinal result=%d; bus reset waits for settled title", rc);
     xsdk_plugin_log("ipc: polling request file on Mass0 (protocol %u)", BT_IPC_VERSION);
     xsdk_plugin_log("trace: bt360_trace.log na raiz do HD interno e do Mass0; copia em bt360_diag.log");
 
@@ -1558,7 +1578,7 @@ void plugin_main(HANDLE module) {
             continue;
         }
 
-        if (!usb_bus_ready) usb_bus_ready = aurora_bus_reset(rc);
+        if (!usb_bus_ready) usb_bus_ready = title_bus_reset(rc);
         publish_scan_list(stage);
         x360_usbd_log_changes();
         if (!usb_bus_ready) waiting_ticks = 0;
