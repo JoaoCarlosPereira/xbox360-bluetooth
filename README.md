@@ -65,13 +65,11 @@
 
 ### Option A: Auto-Installer (Recommended — FTP or USB)
 
-Run the zero-dependency Python 3 installer on **Windows, Linux, or macOS**:
-
-```bash
-python3 scripts/install.py
-```
-
-*(On Windows you can also double-click [`scripts/install.bat`](scripts/install.bat).)*
+- **Windows (no Python required):** Download [`install.bat`](https://github.com/JoaoCarlosPereira/xbox360-bluetooth/releases/latest) and **double-click it** (uses built-in Windows PowerShell).
+- **Linux / macOS:** Run the zero-dependency Python 3 installer:
+  ```bash
+  python3 scripts/install.py
+  ```
 
 The installer lets you choose:
 1. **FTP over network** — enter your Xbox 360 IP (Aurora / Freestyle / XeXMenu FTP), pick `Usb0` or `Hdd1`, and it uploads all files automatically.

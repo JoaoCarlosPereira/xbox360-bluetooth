@@ -49,13 +49,11 @@ O `bt360_proto.xex` sobe com o console e fica residente. O `BTManager.xex` é o 
 
 ### Opção A: Auto-Instalador (Recomendado — FTP ou USB)
 
-Execute o instalador em Python 3 (sem dependências externas, funciona em **Windows, Linux e macOS**):
-
-```bash
-python3 scripts/install.py
-```
-
-*(No Windows você também pode dar duplo clique em [`scripts/install.bat`](scripts/install.bat).)*
+- **Windows (sem precisar instalar Python):** Baixe o [`install.bat`](https://github.com/JoaoCarlosPereira/xbox360-bluetooth/releases/latest) e dê **duplo clique** (usa o PowerShell nativo do Windows).
+- **Linux / macOS:** Execute o instalador em Python 3 (sem dependências externas):
+  ```bash
+  python3 scripts/install.py
+  ```
 
 O instalador permite escolher entre:
 1. **FTP pela rede** — informe o IP do Xbox 360 (FTP da Aurora / Freestyle / XeXMenu) e escolha o volume (`Usb0` ou `Hdd1`).
