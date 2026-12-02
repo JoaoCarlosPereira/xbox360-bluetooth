@@ -532,6 +532,20 @@ static void test_incoming_connection_requests(void) {
     printf("[PASS] conexoes recebidas: gravado aceita, segundo DS4 recusado com frase\n");
 }
 
+static void test_scan_accepts_unknown_gamepad(void) {
+    rig_t r;
+    rig_init(&r, true);
+    bt_pair_session_adapter_ready(&r.s, 0);
+    bt_pair_session_on_command(&r.s, BT_IPC_CMD_START_SCAN, NULL, 1000);
+    uint8_t e[32];
+    feed(&r, e, evt_conn_request(e, ADDR_B, 0x002508u), 1100);
+    const cmd_rec_t *acc = last_op(&r.m, HCI_OP_ACCEPT_CONN_REQ);
+    assert(acc && memcmp(acc->params, ADDR_B, 6) == 0);
+    assert(r.m.nnotified == 0);
+    assert(r.s.pair_active);
+    printf("[PASS] busca aceita o controle que ainda nao esta gravado\n");
+}
+
 static void test_forgotten_controller_is_accepted_back(void) {
     rig_t r;
     rig_init(&r, true);
@@ -989,6 +1003,7 @@ int main(void) {
     test_par_03_second_ds4();
     test_same_address_is_not_second_ds4();
     test_incoming_connection_requests();
+    test_scan_accepts_unknown_gamepad();
     test_forgotten_controller_is_accepted_back();
     test_page_timeout_releases_handle();
     test_two_stored_stay_connected();

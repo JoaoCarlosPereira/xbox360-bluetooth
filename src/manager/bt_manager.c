@@ -469,26 +469,17 @@ bool bt_scan_apply(bt_ipc_state_t *ipc, const uint8_t *src, size_t len) {
     return true;
 }
 
-void bt_manager_keep_stored_in_scan(bt_ipc_state_t *ipc) {
+void bt_manager_drop_paired_from_scan(bt_ipc_state_t *ipc) {
     if (!ipc) return;
-    for (size_t i = 0; i < BT_MAX_PAIRED_DEVICES; i++) {
-        const bt_paired_device_t *d = &ipc->paired[i];
-        bool seen = false;
-        if (!d->valid) continue;
-        for (uint32_t j = 0; j < ipc->scan_count; j++) {
-            if (memcmp(ipc->scan_items[j].bd_addr, d->bd_addr, 6u) == 0) {
-                seen = true;
-                break;
-            }
-        }
-        if (seen || ipc->scan_count >= BT_MAX_SCAN_ITEMS) continue;
-        hci_inquiry_item_t *item = &ipc->scan_items[ipc->scan_count++];
-        memset(item, 0, sizeof *item);
-        memcpy(item->bd_addr, d->bd_addr, 6u);
-        item->class_of_device = d->class_of_device ? d->class_of_device : 0x002508u;
-        memcpy(item->name, d->name, sizeof item->name);
-        item->name[sizeof item->name - 1u] = '\0';
+    uint32_t kept = 0;
+    const uint32_t n = ipc->scan_count < BT_MAX_SCAN_ITEMS ? ipc->scan_count
+                                                          : BT_MAX_SCAN_ITEMS;
+    for (uint32_t i = 0; i < n; i++) {
+        if (bt_manager_find_paired(ipc, ipc->scan_items[i].bd_addr)) continue;
+        if (kept != i) ipc->scan_items[kept] = ipc->scan_items[i];
+        kept++;
     }
+    ipc->scan_count = kept;
 }
 
 void bt_ipc_issue_cmd(bt_ipc_state_t *ipc, bt_ipc_cmd_t cmd,
@@ -654,8 +645,11 @@ void bt_ui_handle_input(bt_ui_model_t *m, bt_ipc_state_t *ipc, uint16_t btns) {
         if (m->pane == BT_UI_PANE_SCAN) {
             if (bt_manager_paired_count(ipc) < 4) {
                 const bool on_item = m->cursor >= 0 && (uint32_t)m->cursor < ipc->scan_count;
-                bt_ipc_issue_cmd(ipc, BT_IPC_CMD_PAIR_AND_CONNECT,
-                                 on_item ? ipc->scan_items[m->cursor].bd_addr : NULL, 0);
+                const uint8_t *picked = on_item ? ipc->scan_items[m->cursor].bd_addr : NULL;
+                /* A linha "já pareado" é o controle gravado, inserido na busca.
+                 * A nela paginava esse endereço e o rádio deixava de ouvir o outro. */
+                if (!(picked && bt_manager_find_paired(ipc, picked)))
+                    bt_ipc_issue_cmd(ipc, BT_IPC_CMD_PAIR_AND_CONNECT, picked, 0);
             }
         } else if (m->pane == BT_UI_PANE_SLOTS && m->cursor >= 0 &&
                    (uint32_t)m->cursor < BT_MAX_ACTIVE_SLOTS) {

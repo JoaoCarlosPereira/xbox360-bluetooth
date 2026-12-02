@@ -141,7 +141,7 @@ static void refresh_scan_list(bt_ipc_state_t *ipc) {
     if (!bt_scan_read_file(buf)) return;
     const uint32_t before = ipc->scan_count;
     if (!bt_scan_apply(ipc, buf, sizeof buf)) return;
-    bt_manager_keep_stored_in_scan(ipc);
+    bt_manager_drop_paired_from_scan(ipc);
     if (ipc->scan_count != before)
         note("ui: scan devices=%u", ipc->scan_count);
 }

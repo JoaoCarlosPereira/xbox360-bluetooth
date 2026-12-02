@@ -782,6 +782,9 @@ static void on_connection_request(bt_pair_session_t *s, const uint8_t *p, uint64
     const bool reaccept = !known && ds4_like && s->reaccept_on &&
                           now_ms <= s->reaccept_until_ms &&
                           addr_eq(addr, s->reaccept) && stored_count(s) < 4;
+    /* Durante a busca o controle esquecido liga sozinho. Cabe mais um. */
+    const bool scan_listen = !known && ds4_like && s->user_held &&
+                             stored_count(s) < 4;
     bool accept = false;
     /* O gravado que estamos chamando também pode ligar sozinho. Recusar isso
      * publica "já existe um DualShock 4" e o controle desiste. */
@@ -801,7 +804,7 @@ static void on_connection_request(bt_pair_session_t *s, const uint8_t *p, uint64
         idle_forget(s, addr);
         accept_second(s, addr);
         return;
-    } else if (reaccept) {
+    } else if (reaccept || scan_listen) {
         accept = true;
         s->reaccept_on = false;
         s->pair_active = true;

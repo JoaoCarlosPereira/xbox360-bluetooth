@@ -539,7 +539,28 @@ static void devices(const bt_ipc_state_t *ipc, int cursor, bool paired, bool foc
         char address[18];
         snprintf(address, sizeof address, "%02X:%02X:%02X:%02X:%02X:%02X",
                  addr[5], addr[4], addr[3], addr[2], addr[1], addr[0]);
-        dash_text(DASH_LABEL, MAIN_X + 32, y + 33, 370, on_mark ? LIME : fg, shown_name(name, cod));
+        const char *base = shown_name(name, cod);
+        bool shared = false;
+        for (unsigned j = 0; j < count; j++) {
+            if (j == i) continue;
+            const char *other = paired ? ipc->paired[pair_indices[j]].name
+                                       : ipc->scan_items[j].name;
+            const uint32_t other_cod = paired ? ipc->paired[pair_indices[j]].class_of_device
+                                              : ipc->scan_items[j].class_of_device;
+            if (strcmp(base, shown_name(other, other_cod)) == 0) {
+                shared = true;
+                break;
+            }
+        }
+        char title[80];
+        const char *label = base;
+        if (shared) {
+            /* Os três últimos bytes separam dois "DualShock 4". */
+            snprintf(title, sizeof title, "%s  %02X:%02X:%02X",
+                     base, addr[2], addr[1], addr[0]);
+            label = title;
+        }
+        dash_text(DASH_LABEL, MAIN_X + 32, y + 33, 370, on_mark ? LIME : fg, label);
         if (paired) {
             const uint8_t player = ipc->paired[pair_indices[i]].player;
             const uint8_t link = (player >= 1u && player <= 4u) ? ipc->player_link[player - 1u]
@@ -559,9 +580,6 @@ static void devices(const bt_ipc_state_t *ipc, int cursor, bool paired, bool foc
                 const float rw = dash_text_width(DASH_BODY, right);
                 dash_text(DASH_BODY, (float)(MAIN_X + MAIN_W - 30) - rw, y + 32, rw + 4.0f, MUTED, right);
             }
-        } else if (bt_manager_find_paired(ipc, addr)) {
-            status_badge_right((float)(MAIN_X + MAIN_W - 28), y + 11,
-                               bt_i18n_str(BT_STR_BADGE_ALREADY_PAIRED), GOLD_BG, GOLD);
         } else {
             const float aw = dash_text_width(DASH_BODY, address);
             dash_text(DASH_BODY, (float)(MAIN_X + MAIN_W - 30) - aw, y + 32, aw + 4.0f, MUTED, address);

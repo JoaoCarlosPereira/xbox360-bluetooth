@@ -424,6 +424,9 @@ static void test_stored_ds4_does_not_offer_pairing(void) {
     bt_ui_handle_input(&ui, &ipc, X360_BTN_A);
     assert(ui.content_focused && ui.cursor == 0);
     assert(ipc.cmd_seq == 2u && ipc.cmd == BT_IPC_CMD_PAIR_AND_CONNECT);
+    memcpy(ipc.scan_items[0].bd_addr, k_ds4_a, 6u);
+    bt_ui_handle_input(&ui, &ipc, X360_BTN_A);
+    assert(ipc.cmd_seq == 2u); /* a linha ja pareada nao chama o radio */
 
     /* Gravar o DS4 depois de um pedido anterior tambem fecha a porta. */
     bt_ipc_state_t later;
@@ -530,27 +533,29 @@ static void test_scan_list_reaches_the_screen(void) {
     printf("[PASS] busca: a lista encontrada chega na tela\n");
 }
 
-/* Uma busca nova so traz o segundo controle. O primeiro gravado permanece na lista. */
-static void test_new_scan_keeps_the_stored_controller(void) {
+/* A busca fica só com o que o rádio achou. O já gravado não entra, mesmo se responder. */
+static void test_scan_hides_already_paired(void) {
     bt_ipc_state_t ipc;
     bt_ipc_init(&ipc);
     assert(bt_manager_store_single_ds4(&ipc, k_ds4_a, k_ds4_key, 0x05, 2u, "DS4-A") >= 0);
-    hci_inquiry_item_t found;
-    memset(&found, 0, sizeof found);
-    memcpy(found.bd_addr, k_ds4_b, 6u);
-    memcpy(found.name, "DS4-B", 5);
-    found.class_of_device = 0x002508u;
+    hci_inquiry_item_t found[2];
+    memset(found, 0, sizeof found);
+    memcpy(found[0].bd_addr, k_ds4_a, 6u);
+    memcpy(found[0].name, "DS4-A", 5);
+    found[0].class_of_device = 0x002508u;
+    memcpy(found[1].bd_addr, k_ds4_b, 6u);
+    memcpy(found[1].name, "DS4-B", 5);
+    found[1].class_of_device = 0x002508u;
     uint8_t buf[BT_SCAN_FILE_BYTES];
-    assert(bt_scan_pack(buf, sizeof buf, &found, 1, true) == BT_SCAN_FILE_BYTES);
+    assert(bt_scan_pack(buf, sizeof buf, found, 2, true) == BT_SCAN_FILE_BYTES);
     assert(bt_scan_apply(&ipc, buf, sizeof buf));
+    assert(ipc.scan_count == 2);
+    bt_manager_drop_paired_from_scan(&ipc);
     assert(ipc.scan_count == 1);
-    bt_manager_keep_stored_in_scan(&ipc);
-    assert(ipc.scan_count == 2);
     assert(memcmp(ipc.scan_items[0].bd_addr, k_ds4_b, 6u) == 0);
-    assert(memcmp(ipc.scan_items[1].bd_addr, k_ds4_a, 6u) == 0);
-    bt_manager_keep_stored_in_scan(&ipc);
-    assert(ipc.scan_count == 2);
-    printf("[PASS] busca nova mantem o controle ja gravado\n");
+    bt_manager_drop_paired_from_scan(&ipc);
+    assert(ipc.scan_count == 1);
+    printf("[PASS] busca esconde o controle ja pareado\n");
 }
 
 static void test_two_links_reach_two_players(void) {
@@ -664,7 +669,7 @@ int main(void) {
     test_reply_phrase_becomes_exact_text();
     test_adapter_phrase_keeps_status();
     test_scan_list_reaches_the_screen();
-    test_new_scan_keeps_the_stored_controller();
+    test_scan_hides_already_paired();
     test_two_links_reach_two_players();
     test_ergonomics_focus_memory_and_two_bt_limit();
     test_empty_player1_card_takes_the_live_controller();

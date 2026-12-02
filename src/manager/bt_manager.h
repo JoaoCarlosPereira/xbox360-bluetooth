@@ -189,8 +189,8 @@ size_t bt_scan_pack(uint8_t *dst, size_t cap, const hci_inquiry_item_t *items,
                     uint32_t count, bool scanning);
 bool bt_scan_apply(bt_ipc_state_t *ipc, const uint8_t *src, size_t len);
 
-/* Uma busca nova zera o arquivo. O controle ja gravado continua na lista. */
-void bt_manager_keep_stored_in_scan(bt_ipc_state_t *ipc);
+/* A busca mostra só o que o rádio achou agora. Endereço já gravado sai da lista. */
+void bt_manager_drop_paired_from_scan(bt_ipc_state_t *ipc);
 
 /* UI navigation & command dispatch */
 void bt_ui_model_init(bt_ui_model_t *m);
