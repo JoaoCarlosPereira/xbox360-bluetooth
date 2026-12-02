@@ -13,6 +13,7 @@
 #include "xsdk/kernel.h"
 #include "xsdk/log.h"
 #include "xsdk/present.h"
+#include "xsdk/system.h"
 #include "xsdk/thread.h"
 #include "dashboard.h"
 #include "dashboard_draw.h"
@@ -20,6 +21,7 @@
 #include "gpu_private.h"
 #endif
 
+#include "../manager/bt_i18n.h"
 #include "../manager/bt_manager.h"
 #include "../manager/bt_phase1.h"
 #include "../manager/bt_trace.h"
@@ -202,34 +204,34 @@ static void update_plugin_status(bt_ipc_state_t *ipc, plugin_client_t *client) {
             if (now < client->toast_until && client->toast_msg[0]) {
                 snprintf(ipc->status_msg, sizeof ipc->status_msg, "%s", client->toast_msg);
             } else {
-                const char *status = "Plugin ativo. Aguardando o Bluetooth.";
-                if (reply.usb_status != 0) status = "Plugin ativo. Registro USB indisponível.";
+                const char *status = bt_i18n_str(BT_STR_STATUS_PLUGIN_WAITING_BT);
+                if (reply.usb_status != 0) status = bt_i18n_str(BT_STR_STATUS_PLUGIN_NO_USB);
                 else if (ipc->dongle_ready && reply.pair_active)
-                    status = "Procurando o DualShock 4. Segure SHARE + PS.";
+                    status = bt_i18n_str(BT_STR_STATUS_PAIRING_DS4);
                 else if (ipc->dongle_ready && ipc->scan_active)
-                    status = "Busca em andamento.";
+                    status = bt_i18n_str(BT_STR_STATUS_SCAN_ACTIVE);
                 else if (ipc->dongle_ready && ipc->scan_finished_empty)
-                    status = "Nenhum dispositivo encontrado.";
+                    status = bt_i18n_str(BT_STR_STATUS_NONE_FOUND);
                 else if (ipc->dongle_ready && ipc->pad_link == BT_LINK_UP) {
                     unsigned up = 0;
                     for (unsigned i = 0; i < 4u; i++)
                         if (ipc->player_link[i] == BT_LINK_UP) up++;
-                    status = up >= 2u ? "Dois DualShock 4 conectados (2/2 BT ativos)."
-                                      : "DualShock 4 conectado (1/2 BT ativo).";
+                    status = bt_i18n_str(up >= 2u ? BT_STR_STATUS_TWO_DS4_UP
+                                                  : BT_STR_STATUS_ONE_DS4_UP);
                 } else if (ipc->dongle_ready && ipc->pad_link == BT_LINK_CONNECTING)
-                    status = "DualShock 4 conectando.";
+                    status = bt_i18n_str(BT_STR_STATUS_DS4_CONNECTING);
                 else if (ipc->dongle_ready && bt_manager_has_stored_ds4(ipc))
-                    status = "DualShock 4 desconectado.";
-                else if (ipc->dongle_ready) status = "Adaptador pronto.";
+                    status = bt_i18n_str(BT_STR_STATUS_DS4_DISCONNECTED);
+                else if (ipc->dongle_ready) status = bt_i18n_str(BT_STR_STATUS_ADAPTER_READY);
                 else if (reply.phrase_id == BT_PHRASE_ADAPTER_FW_MISSING) {
                     const char *phrase = bt_phase1_phrase_text(reply.phrase_id);
                     if (phrase) status = phrase;
                 } else if (reply.adapter_stage == BT_USB_STAGE_ERROR)
-                    status = "Falha ao iniciar o Bluetooth. Consulte o log.";
+                    status = bt_i18n_str(BT_STR_STATUS_BT_INIT_FAILED);
                 else if (reply.adapter_stage == BT_USB_STAGE_REMOVING)
-                    status = "Bluetooth desconectado. Encerrando USB.";
+                    status = bt_i18n_str(BT_STR_STATUS_BT_REMOVING);
                 else if (reply.adapter_stage != BT_USB_STAGE_WAITING)
-                    status = "Bluetooth detectado. Inicialização USB/HCI.";
+                    status = bt_i18n_str(BT_STR_STATUS_BT_DETECTED);
                 else if (reply.phrase_id == BT_PHRASE_ADAPTER_NOT_FOUND ||
                          reply.phrase_id == BT_PHRASE_ADAPTER_WRONG ||
                          reply.phrase_id == BT_PHRASE_ADAPTER_DISCONNECTED) {
@@ -244,7 +246,8 @@ static void update_plugin_status(bt_ipc_state_t *ipc, plugin_client_t *client) {
             if (client->log_state != IPC_TIMEOUT || client->sent_command)
                 note("ipc: reply timeout sequence=%u", client->sent_sequence);
             client->log_state = IPC_TIMEOUT;
-            snprintf(ipc->status_msg, sizeof(ipc->status_msg), "Aguardando resposta do plugin pelo USB.");
+            snprintf(ipc->status_msg, sizeof(ipc->status_msg), "%s",
+                     bt_i18n_str(BT_STR_STATUS_WAIT_PLUGIN_USB));
         } else {
             return;
         }
@@ -276,7 +279,8 @@ static void update_plugin_status(bt_ipc_state_t *ipc, plugin_client_t *client) {
         if (client->log_state != IPC_WRITE_FAILED || command_pending)
             note("ipc: request write failed on Mass0 (command=%u)", request.command);
         client->log_state = IPC_WRITE_FAILED;
-        snprintf(ipc->status_msg, sizeof(ipc->status_msg), "Não foi possível gravar no pendrive do plugin.");
+        snprintf(ipc->status_msg, sizeof(ipc->status_msg), "%s",
+                 bt_i18n_str(BT_STR_STATUS_USB_WRITE_FAIL));
     }
 }
 
@@ -344,6 +348,12 @@ static uint16_t stick_to_dpad(int16_t lx, int16_t ly) {
 
 int main(void) {
     note("BTManager: startup");
+    {
+        const uint32_t xlang = xsdk_system_language();
+        const bt_lang_t lang = bt_i18n_from_xbox_language(xlang);
+        bt_i18n_set(lang);
+        note("i18n: console language=%u -> %s", (unsigned)xlang, bt_i18n_code(lang));
+    }
     note("trace: bt360_trace.log na raiz do HD interno e do Mass0; copia em bt360_diag.log");
     NTSTATUS graphics_status = xsdk_gpu_open();
     if (!NT_SUCCESS(graphics_status)) {
@@ -384,8 +394,8 @@ int main(void) {
     bt_ipc_state_t local_ipc;
     bt_ipc_init(&local_ipc);
 #ifdef BTMANAGER_XENIA
-    snprintf(local_ipc.status_msg, sizeof(local_ipc.status_msg),
-             "Prévia no Xenia. Bluetooth indisponível.");
+    snprintf(local_ipc.status_msg, sizeof(local_ipc.status_msg), "%s",
+             bt_i18n_str(BT_STR_STATUS_XENIA_PREVIEW));
 #else
     ipc_worker_t worker;
     memset(&worker, 0, sizeof worker);

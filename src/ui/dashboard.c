@@ -1,5 +1,6 @@
 #include "dashboard.h"
 #include "dashboard_draw.h"
+#include "../manager/bt_i18n.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -45,19 +46,23 @@ static float glide(float *place, float target, int *ready) {
     return *place;
 }
 
-static void action_circle(float x, char key, uint32_t color, const char *label) {
+static float action_circle(float x, char key, uint32_t color, const char *label) {
     char letter[] = {key, 0};
     dash_icon(DASH_CIRCLE, x, 636, 28, color);
     dash_text(DASH_BODY, x + 8, 657, 18, WHITE, letter);
-    dash_text(DASH_BODY, x + 38, 657, 190, WHITE, label);
+    dash_text(DASH_BODY, x + 38, 657, 210, WHITE, label);
+    const float lw = dash_text_width(DASH_BODY, label);
+    return x + 38.0f + (lw < 210.0f ? lw : 210.0f) + 28.0f;
 }
 
-static void action_bumper(float x, const char *key, const char *label) {
+static float action_bumper(float x, const char *key, const char *label) {
     dash_pill(x, 637, 42, 26, PILL_DIM);
     dash_border(x + 2, 638, 38, 24, 1, LINE);
     const float kw = dash_text_width(DASH_BODY, key);
     dash_text(DASH_BODY, x + (42.0f - kw) * 0.5f, 657, 40, WHITE, key);
-    dash_text(DASH_BODY, x + 52, 657, 170, WHITE, label);
+    dash_text(DASH_BODY, x + 52, 657, 190, WHITE, label);
+    const float lw = dash_text_width(DASH_BODY, label);
+    return x + 52.0f + (lw < 190.0f ? lw : 190.0f) + 28.0f;
 }
 
 static void status_badge(float x, float y, const char *label, uint32_t bg, uint32_t fg) {
@@ -65,6 +70,11 @@ static void status_badge(float x, float y, const char *label, uint32_t bg, uint3
     const float pw = tw + 26.0f;
     dash_pill(x, y, pw, 28, bg);
     dash_text(DASH_BODY, x + 13.0f, y + 21.0f, pw - 20.0f, fg, label);
+}
+
+static void status_badge_right(float right_edge, float y, const char *label, uint32_t bg, uint32_t fg) {
+    const float pw = dash_text_width(DASH_BODY, label) + 26.0f;
+    status_badge(right_edge - pw, y, label, bg, fg);
 }
 
 static const bt_paired_device_t *owner_of(const bt_ipc_state_t *ipc, unsigned player) {
@@ -90,19 +100,19 @@ static const char *card_name(const bt_ipc_state_t *ipc, unsigned i) {
     if (owner && owner->name[0]) return owner->name;
     if (ipc->slots[i].connected && ipc->slots[i].name[0]) return ipc->slots[i].name;
     if (owner) return "DualShock 4";
-    return i == 0u ? "Controle Oficial / Livre" : "Slot livre";
+    return i == 0u ? bt_i18n_str(BT_STR_SLOT_OFFICIAL_FREE) : bt_i18n_str(BT_STR_SLOT_FREE);
 }
 
 static const char *shown_name(const char *name, uint32_t cod) {
     if (name && name[0]) return name;
     const uint32_t major = (cod >> 8) & 0x1Fu;
     const uint32_t minor = (cod >> 2) & 0x3Fu;
-    if (major == 0x05u && minor == 0x02u) return "Controle";
-    if (major == 0x05u && minor == 0x10u) return "Teclado";
-    if (major == 0x02u) return "Telefone";
-    if (major == 0x04u) return "Áudio";
-    if (major == 0x01u) return "Computador";
-    return "Dispositivo Bluetooth";
+    if (major == 0x05u && minor == 0x02u) return bt_i18n_str(BT_STR_DEV_CONTROLLER);
+    if (major == 0x05u && minor == 0x10u) return bt_i18n_str(BT_STR_DEV_KEYBOARD);
+    if (major == 0x02u) return bt_i18n_str(BT_STR_DEV_PHONE);
+    if (major == 0x04u) return bt_i18n_str(BT_STR_DEV_AUDIO);
+    if (major == 0x01u) return bt_i18n_str(BT_STR_DEV_COMPUTER);
+    return bt_i18n_str(BT_STR_DEV_GENERIC_BT);
 }
 
 static void chrome(const bt_ipc_state_t *ipc, const bt_ui_model_t *ui, bool mapping) {
@@ -117,7 +127,7 @@ static void chrome(const bt_ipc_state_t *ipc, const bt_ui_model_t *ui, bool mapp
     dash_rect(0, 0, 1280, 3, LIME);
 
     /* Cabeçalho esquerdo */
-    dash_text(DASH_BODY, LEFT, 54, 420, MUTED, "XBOX 360  ·  ACESSÓRIOS");
+    dash_text(DASH_BODY, LEFT, 54, 420, MUTED, bt_i18n_str(BT_STR_HEADER_SUBTITLE));
     dash_text(DASH_TITLE, LEFT, 108, 420, WHITE, "Bluetooth");
 
     /* Crédito ao autor alinhado à direita no topo */
@@ -131,10 +141,10 @@ static void chrome(const bt_ipc_state_t *ipc, const bt_ui_model_t *ui, bool mapp
     {
         char pill_text[64];
         if (ipc->dongle_ready) {
-            snprintf(pill_text, sizeof pill_text, "Adaptador pronto  ·  %d/%u BT ativos",
+            snprintf(pill_text, sizeof pill_text, bt_i18n_str(BT_STR_ADAPTER_READY_FMT),
                      active_bt, (unsigned)BT_MAX_ACTIVE_BT_LINKS);
         } else {
-            snprintf(pill_text, sizeof pill_text, "Adaptador offline");
+            snprintf(pill_text, sizeof pill_text, "%s", bt_i18n_str(BT_STR_ADAPTER_OFFLINE));
         }
         const float tw = dash_text_width(DASH_BODY, pill_text);
         const float pw = tw + 52.0f;
@@ -146,13 +156,14 @@ static void chrome(const bt_ipc_state_t *ipc, const bt_ui_model_t *ui, bool mapp
 
     /* Dica contextual discreta acima do painel central */
     {
-        const char *hint = content_focused ? "B ou Esquerda volta ao menu" : "A ou Direita entra no painel";
+        const char *hint = content_focused ? bt_i18n_str(BT_STR_HINT_BACK_TO_MENU)
+                                           : bt_i18n_str(BT_STR_HINT_ENTER_PANEL);
         uint32_t hint_color = MUTED;
         if (identify && pane == BT_UI_PANE_SLOTS) {
-            hint = "Modo identificar: segure SHARE no DualShock 4";
+            hint = bt_i18n_str(BT_STR_HINT_IDENTIFY_DS4);
             hint_color = GOLD;
         } else if (pane == BT_UI_PANE_SCAN && bt_manager_paired_count(ipc) >= 4) {
-            hint = "Quatro controles pareados (limite da biblioteca)";
+            hint = bt_i18n_str(BT_STR_HINT_FOUR_PAIRED);
             hint_color = GOLD;
         }
         dash_text(DASH_BODY, MAIN_X, 158, MAIN_W, hint_color, hint);
@@ -160,16 +171,14 @@ static void chrome(const bt_ipc_state_t *ipc, const bt_ui_model_t *ui, bool mapp
 
     /* Barra de toast/status acima do rodapé */
     {
-        const bool warn = !ipc->dongle_ready || strstr(ipc->status_msg, "Limite") != NULL ||
-                          strstr(ipc->status_msg, "Falha") != NULL ||
-                          strstr(ipc->status_msg, "desconectado") != NULL;
+        const bool warn = !ipc->dongle_ready || bt_i18n_is_warning_status(ipc->status_msg);
         dash_rect(LEFT, 566, RIGHT_EDGE - LEFT, 44, PANEL);
         dash_rect(LEFT, 566, 5, 44, warn ? GOLD : LIME);
         dash_text(DASH_BODY, LEFT + 20, 595, RIGHT_EDGE - LEFT - 36, WHITE, ipc->status_msg);
     }
 
     if (mapping) {
-        dash_text(DASH_BODY, LEFT, 657, 500, WHITE, "Back   Cancelar remapeamento");
+        dash_text(DASH_BODY, LEFT, 657, 500, WHITE, bt_i18n_str(BT_STR_REMAP_CANCEL_HINT));
         return;
     }
 
@@ -186,36 +195,34 @@ static void chrome(const bt_ipc_state_t *ipc, const bt_ui_model_t *ui, bool mapp
 
     float x = (float)LEFT;
     if (!content_focused) {
-        action_circle(x, 'A', 0x347221, "Abrir");
-        x += 165.0f;
+        x = action_circle(x, 'A', 0x347221, bt_i18n_str(BT_STR_ACT_OPEN));
     } else if (pane == BT_UI_PANE_SCAN && bt_manager_paired_count(ipc) < 4) {
-        action_circle(x, 'A', 0x347221, "Parear");
-        x += 180.0f;
+        x = action_circle(x, 'A', 0x347221, bt_i18n_str(BT_STR_ACT_PAIR));
     } else if (slot_owner) {
-        action_circle(x, 'A', 0x347221, "Trocar jogador");
-        x += 225.0f;
+        x = action_circle(x, 'A', 0x347221, bt_i18n_str(BT_STR_ACT_SWITCH_PLAYER));
     } else if (paired_sel) {
-        action_circle(x, 'A', 0x347221, "Conectar");
-        x += 185.0f;
+        x = action_circle(x, 'A', 0x347221, bt_i18n_str(BT_STR_ACT_CONNECT));
     }
-    action_circle(x, 'Y', 0xA76608, ipc->scan_active ? "Parar busca" : "Buscar");
-    x += ipc->scan_active ? 210.0f : 165.0f;
+    x = action_circle(x, 'Y', 0xA76608,
+                      bt_i18n_str(ipc->scan_active ? BT_STR_ACT_STOP_SCAN : BT_STR_ACT_SCAN));
     if (live_card) {
-        action_circle(x, 'X', 0x23638E, "Desconectar");
-        x += 205.0f;
+        x = action_circle(x, 'X', 0x23638E, bt_i18n_str(BT_STR_ACT_DISCONNECT));
     } else if (paired_sel) {
-        action_circle(x, 'X', 0x23638E, "Esquecer");
-        x += 185.0f;
+        x = action_circle(x, 'X', 0x23638E, bt_i18n_str(BT_STR_ACT_FORGET));
     }
     if (pane == BT_UI_PANE_SLOTS) {
-        action_bumper(x, "LB", identify ? "Parar" : "Identificar");
-        x += 205.0f;
+        x = action_bumper(x, "LB", bt_i18n_str(identify ? BT_STR_ACT_STOP : BT_STR_ACT_IDENTIFY));
     }
-    action_circle(x, 'B', 0x8F2C26, (content_focused || identify) ? "Voltar" : "Sair");
+    action_circle(x, 'B', 0x8F2C26,
+                  bt_i18n_str((content_focused || identify) ? BT_STR_ACT_BACK : BT_STR_ACT_EXIT));
 }
 
 static void navigation(bt_ui_pane_t pane, bool focused) {
-    static const char *labels[] = {"Controles", "Pareados", "Buscar"};
+    const char *labels[] = {
+        bt_i18n_str(BT_STR_NAV_CONTROLLERS),
+        bt_i18n_str(BT_STR_NAV_PAIRED),
+        bt_i18n_str(BT_STR_NAV_SCAN),
+    };
     static const dash_icon_t icons[] = {DASH_GAMEPAD, DASH_BLUETOOTH, DASH_SEARCH};
     static float mark;
     static int ready;
@@ -264,8 +271,8 @@ static void player_cards(const bt_ipc_state_t *ipc, int cursor, bool identify) {
         const float w = 310.0f;
         const float h = 176.0f;
         const char number[] = {(char)('1' + i), 0};
-        char title[16];
-        snprintf(title, sizeof title, "Jogador %u", i + 1u);
+        char title[24];
+        snprintf(title, sizeof title, bt_i18n_str(BT_STR_PLAYER_FMT), i + 1u);
 
         const uint32_t bg = lit ? GOLD : (focused ? PANEL_HI : PANEL);
         const uint32_t fg = lit ? INK : ((is_up || is_conn || owner || focused) ? WHITE : MUTED);
@@ -284,15 +291,17 @@ static void player_cards(const bt_ipc_state_t *ipc, int cursor, bool identify) {
 
         /* Badge de estado em pílula */
         if (lit) {
-            status_badge(x + 20.0f, y + 102.0f, "ESTE CONTROLE", INK, GOLD);
+            status_badge(x + 20.0f, y + 102.0f, bt_i18n_str(BT_STR_BADGE_THIS_CTRL), INK, GOLD);
         } else if (is_up) {
-            status_badge(x + 20.0f, y + 102.0f, "BT CONECTADO", LIME, INK);
+            status_badge(x + 20.0f, y + 102.0f, bt_i18n_str(BT_STR_BADGE_BT_CONNECTED), LIME, INK);
         } else if (is_conn) {
-            status_badge(x + 20.0f, y + 102.0f, "CONECTANDO", GOLD, INK);
+            status_badge(x + 20.0f, y + 102.0f, bt_i18n_str(BT_STR_BADGE_CONNECTING), GOLD, INK);
         } else if (owner) {
-            status_badge(x + 20.0f, y + 102.0f, "PAREADO", PILL_DIM, WHITE);
+            status_badge(x + 20.0f, y + 102.0f, bt_i18n_str(BT_STR_BADGE_PAIRED), PILL_DIM, WHITE);
         } else {
-            status_badge(x + 20.0f, y + 102.0f, i == 0u ? "SEM BT" : "LIVRE", PILL_DIM, MUTED);
+            status_badge(x + 20.0f, y + 102.0f,
+                         bt_i18n_str(i == 0u ? BT_STR_BADGE_NO_BT : BT_STR_BADGE_FREE),
+                         PILL_DIM, MUTED);
         }
 
         /* Sufixo MAC quando há controle pareado no slot */
@@ -325,7 +334,8 @@ static void inspector_panel(const bt_ipc_state_t *ipc, const bt_ui_model_t *ui) 
     dash_rect(SIDE_X, PANEL_Y, SIDE_W, 3, LIME);
 
     /* Medidor explícito da capacidade de 2 controles Bluetooth ativos */
-    dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 34, SIDE_W - 36, MUTED, "CONEXÕES BLUETOOTH");
+    dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 34, SIDE_W - 36, MUTED,
+              bt_i18n_str(BT_STR_INSP_BT_CONNECTIONS));
     for (int s = 0; s < (int)BT_MAX_ACTIVE_BT_LINKS; s++) {
         const float bx = (float)SIDE_X + 18.0f + (float)s * 133.0f;
         const uint32_t col = s < active_bt ? LIME : TRACK;
@@ -333,8 +343,8 @@ static void inspector_panel(const bt_ipc_state_t *ipc, const bt_ui_model_t *ui) 
         if (s >= active_bt) dash_border(bx, PANEL_Y + 46, 127, 14, 1, LINE);
     }
     {
-        char cap[40];
-        snprintf(cap, sizeof cap, "%d / %u ativos (máximo)", active_bt,
+        char cap[48];
+        snprintf(cap, sizeof cap, bt_i18n_str(BT_STR_INSP_ACTIVE_MAX_FMT), active_bt,
                  (unsigned)BT_MAX_ACTIVE_BT_LINKS);
         dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 84, SIDE_W - 36,
                   active_bt >= (int)BT_MAX_ACTIVE_BT_LINKS ? LIME : WHITE, cap);
@@ -350,15 +360,15 @@ static void inspector_panel(const bt_ipc_state_t *ipc, const bt_ui_model_t *ui) 
         const bool is_up = link == BT_LINK_UP || ipc->slots[idx].connected;
         const bool is_conn = link == BT_LINK_CONNECTING;
 
-        char head[32];
-        snprintf(head, sizeof head, "JOGADOR %u SELECIONADO", idx + 1u);
+        char head[40];
+        snprintf(head, sizeof head, bt_i18n_str(BT_STR_INSP_PLAYER_SEL_FMT), idx + 1u);
         dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 130, SIDE_W - 36, MUTED, head);
         dash_text(DASH_LABEL, SIDE_X + 18, PANEL_Y + 162, SIDE_W - 36, WHITE, card_name(ipc, idx));
 
-        const char *st = is_up ? "Conectado via Bluetooth"
-                         : is_conn ? "Conectando via Bluetooth"
-                         : owner ? "Pareado (desconectado)"
-                                 : "Sem controle Bluetooth";
+        const char *st = is_up ? bt_i18n_str(BT_STR_INSP_ST_CONNECTED)
+                         : is_conn ? bt_i18n_str(BT_STR_INSP_ST_CONNECTING)
+                         : owner ? bt_i18n_str(BT_STR_INSP_ST_PAIRED_OFF)
+                                 : bt_i18n_str(BT_STR_INSP_ST_NO_BT);
         dash_icon(DASH_CIRCLE, SIDE_X + 18, PANEL_Y + 178, 10,
                   is_up ? LIME : (is_conn ? GOLD : DIM));
         dash_text(DASH_BODY, SIDE_X + 36, PANEL_Y + 190, SIDE_W - 54, WHITE, st);
@@ -370,8 +380,8 @@ static void inspector_panel(const bt_ipc_state_t *ipc, const bt_ui_model_t *ui) 
                      owner->bd_addr[2], owner->bd_addr[1], owner->bd_addr[0]);
             dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 222, SIDE_W - 36, MUTED, mac);
         } else {
-            char lib[36];
-            snprintf(lib, sizeof lib, "Biblioteca: %d de 4 pareados", paired_n);
+            char lib[40];
+            snprintf(lib, sizeof lib, bt_i18n_str(BT_STR_INSP_LIBRARY_FMT), paired_n);
             dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 222, SIDE_W - 36, MUTED, lib);
         }
 
@@ -381,23 +391,23 @@ static void inspector_panel(const bt_ipc_state_t *ipc, const bt_ui_model_t *ui) 
         dash_border(SIDE_X + 18, PANEL_Y + 256, SIDE_W - 36, 94, 1, full ? GOLD_LINE : LINE);
         if (full) {
             dash_text(DASH_BODY, SIDE_X + 30, PANEL_Y + 284, SIDE_W - 60, GOLD,
-                      "Limite de 2 controles BT");
+                      bt_i18n_str(BT_STR_INSP_LIMIT_L1));
             dash_text(DASH_BODY, SIDE_X + 30, PANEL_Y + 309, SIDE_W - 60, GOLD,
-                      "ativos. Desconecte um");
+                      bt_i18n_str(BT_STR_INSP_LIMIT_L2));
             dash_text(DASH_BODY, SIDE_X + 30, PANEL_Y + 334, SIDE_W - 60, GOLD,
-                      "para conectar outro.");
+                      bt_i18n_str(BT_STR_INSP_LIMIT_L3));
         } else {
             dash_text(DASH_BODY, SIDE_X + 30, PANEL_Y + 284, SIDE_W - 60, WHITE,
-                      "Aperte A em um card para");
+                      bt_i18n_str(BT_STR_INSP_TIP_L1));
             dash_text(DASH_BODY, SIDE_X + 30, PANEL_Y + 309, SIDE_W - 60, WHITE,
-                      "trocar o jogador, ou LB");
+                      bt_i18n_str(BT_STR_INSP_TIP_L2));
             dash_text(DASH_BODY, SIDE_X + 30, PANEL_Y + 334, SIDE_W - 60, WHITE,
-                      "e segure SHARE no DS4.");
+                      bt_i18n_str(BT_STR_INSP_TIP_L3));
         }
     } else if (ui->pane == BT_UI_PANE_PAIRED) {
         const bt_paired_device_t *sel = paired_at_index(ipc, ui->cursor);
-        char lib[36];
-        snprintf(lib, sizeof lib, "BIBLIOTECA (%d DE 4)", paired_n);
+        char lib[40];
+        snprintf(lib, sizeof lib, bt_i18n_str(BT_STR_INSP_LIB_HEAD_FMT), paired_n);
         dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 130, SIDE_W - 36, MUTED, lib);
         if (sel) {
             dash_text(DASH_LABEL, SIDE_X + 18, PANEL_Y + 162, SIDE_W - 36, WHITE,
@@ -407,43 +417,44 @@ static void inspector_panel(const bt_ipc_state_t *ipc, const bt_ui_model_t *ui) 
                      sel->bd_addr[5], sel->bd_addr[4], sel->bd_addr[3],
                      sel->bd_addr[2], sel->bd_addr[1], sel->bd_addr[0]);
             dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 194, SIDE_W - 36, MUTED, mac);
-            char pl[32];
+            char pl[40];
             if (sel->player >= 1u && sel->player <= 4u)
-                snprintf(pl, sizeof pl, "Slot salvo: Jogador %u", sel->player);
+                snprintf(pl, sizeof pl, bt_i18n_str(BT_STR_INSP_SAVED_SLOT_FMT), sel->player);
             else
-                snprintf(pl, sizeof pl, "Sem jogador definido");
+                snprintf(pl, sizeof pl, "%s", bt_i18n_str(BT_STR_INSP_NO_PLAYER));
             dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 224, SIDE_W - 36, WHITE, pl);
         } else {
             dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 164, SIDE_W - 36, MUTED,
-                      "Nenhum controle salvo.");
+                      bt_i18n_str(BT_STR_INSP_NONE_SAVED));
         }
         const bool full = active_bt >= (int)BT_MAX_ACTIVE_BT_LINKS;
         dash_rect(SIDE_X + 18, PANEL_Y + 256, SIDE_W - 36, 94, full ? GOLD_BG : TRACK);
         dash_border(SIDE_X + 18, PANEL_Y + 256, SIDE_W - 36, 94, 1, full ? GOLD_LINE : LINE);
         dash_text(DASH_BODY, SIDE_X + 30, PANEL_Y + 284, SIDE_W - 60, full ? GOLD : WHITE,
-                  full ? "2/2 BT já estão ativos." : "Você pode salvar até 4");
+                  bt_i18n_str(full ? BT_STR_INSP_PAIRED_FULL_L1 : BT_STR_INSP_PAIRED_TIP_L1));
         dash_text(DASH_BODY, SIDE_X + 30, PANEL_Y + 309, SIDE_W - 60, full ? GOLD : WHITE,
-                  full ? "Desconecte um em Controles" : "controles e conectar");
+                  bt_i18n_str(full ? BT_STR_INSP_PAIRED_FULL_L2 : BT_STR_INSP_PAIRED_TIP_L2));
         dash_text(DASH_BODY, SIDE_X + 30, PANEL_Y + 334, SIDE_W - 60, full ? GOLD : WHITE,
-                  full ? "para ligar este controle." : "até 2 ao mesmo tempo.");
+                  bt_i18n_str(full ? BT_STR_INSP_PAIRED_FULL_L3 : BT_STR_INSP_PAIRED_TIP_L3));
     } else {
-        dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 130, SIDE_W - 36, MUTED, "MODO PAREAMENTO");
+        dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 130, SIDE_W - 36, MUTED,
+                  bt_i18n_str(BT_STR_INSP_PAIR_MODE));
         dash_text(DASH_LABEL, SIDE_X + 18, PANEL_Y + 162, SIDE_W - 36, WHITE, "DualShock 4");
         dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 194, SIDE_W - 36, WHITE,
-                  "1. Segure SHARE + PS até");
+                  bt_i18n_str(BT_STR_INSP_PAIR_STEP1A));
         dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 219, SIDE_W - 36, WHITE,
-                  "   a luz piscar rápido.");
+                  bt_i18n_str(BT_STR_INSP_PAIR_STEP1B));
         dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 244, SIDE_W - 36, WHITE,
-                  "2. Aperte Y para buscar.");
+                  bt_i18n_str(BT_STR_INSP_PAIR_STEP2));
 
         dash_rect(SIDE_X + 18, PANEL_Y + 266, SIDE_W - 36, 84, TRACK);
         dash_border(SIDE_X + 18, PANEL_Y + 266, SIDE_W - 36, 84, 1, LINE);
         dash_icon(DASH_CIRCLE, SIDE_X + 30, PANEL_Y + 286, 10,
                   ipc->scan_active ? LIME : DIM);
         dash_text(DASH_BODY, SIDE_X + 48, PANEL_Y + 298, SIDE_W - 70, WHITE,
-                  ipc->scan_active ? "Buscando dispositivos..." : "Busca parada");
+                  bt_i18n_str(ipc->scan_active ? BT_STR_INSP_SCANNING : BT_STR_INSP_SCAN_STOPPED));
         dash_text(DASH_BODY, SIDE_X + 30, PANEL_Y + 330, SIDE_W - 60, MUTED,
-                  "Selecione e aperte A.");
+                  bt_i18n_str(BT_STR_INSP_SELECT_AND_A));
     }
 }
 
@@ -452,18 +463,19 @@ static void empty_panel(bool searching, bool paired, bool none_found) {
     dash_border(MAIN_X, PANEL_Y, MAIN_W, PANEL_H, 1, LINE);
     dash_rect(MAIN_X, PANEL_Y, 5, PANEL_H, LIME);
     dash_icon(paired ? DASH_GAMEPAD : DASH_BLUETOOTH, MAIN_X + MAIN_W - 140, PANEL_Y + 120, 96, LIME);
-    dash_text(DASH_BODY, MAIN_X + 30, PANEL_Y + 58, 410, LIME, paired ? "BIBLIOTECA" : "BLUETOOTH");
+    dash_text(DASH_BODY, MAIN_X + 30, PANEL_Y + 58, 410, LIME,
+              paired ? bt_i18n_str(BT_STR_EMPTY_TAG_LIBRARY) : "BLUETOOTH");
     dash_text(DASH_TITLE, MAIN_X + 28, PANEL_Y + 124, 435, WHITE,
-              paired ? "Seus controles" : "Encontre");
-    if (!paired) dash_text(DASH_TITLE, MAIN_X + 28, PANEL_Y + 174, 435, WHITE, "seu controle");
+              bt_i18n_str(paired ? BT_STR_EMPTY_TITLE_PAIRED : BT_STR_EMPTY_TITLE_FIND1));
+    if (!paired) dash_text(DASH_TITLE, MAIN_X + 28, PANEL_Y + 174, 435, WHITE,
+                           bt_i18n_str(BT_STR_EMPTY_TITLE_FIND2));
     dash_text(DASH_BODY, MAIN_X + 30, PANEL_Y + 234, 445, WHITE,
-              paired ? "Nenhum controle pareado ainda."
-              : searching ? "Procurando dispositivos próximos..."
-              : none_found ? "Nenhum dispositivo encontrado."
-              : "Coloque o controle em modo de pareamento.");
+              paired ? bt_i18n_str(BT_STR_EMPTY_BODY_NO_PAIRED)
+              : searching ? bt_i18n_str(BT_STR_EMPTY_BODY_SEARCHING)
+              : none_found ? bt_i18n_str(BT_STR_EMPTY_BODY_NONE_FOUND)
+              : bt_i18n_str(BT_STR_EMPTY_BODY_PAIR_MODE));
     dash_text(DASH_BODY, MAIN_X + 30, PANEL_Y + 266, 445, MUTED,
-              paired ? "Abra Buscar e aperte Y para procurar."
-                     : "No DualShock 4, segure SHARE + PS.");
+              bt_i18n_str(paired ? BT_STR_EMPTY_SUB_OPEN_SCAN : BT_STR_EMPTY_SUB_HOLD_SHARE));
 }
 
 static void devices(const bt_ipc_state_t *ipc, int cursor, bool paired, bool focused) {
@@ -501,7 +513,7 @@ static void devices(const bt_ipc_state_t *ipc, int cursor, bool paired, bool foc
     dash_rect(MAIN_X, PANEL_Y, MAIN_W, PANEL_H, PANEL);
     dash_border(MAIN_X, PANEL_Y, MAIN_W, PANEL_H, 1, LINE);
     dash_text(DASH_LABEL, MAIN_X + 22, PANEL_Y + 40, 500, WHITE,
-              paired ? "Dispositivos pareados" : "Dispositivos próximos");
+              bt_i18n_str(paired ? BT_STR_LIST_PAIRED_DEVICES : BT_STR_LIST_NEARBY_DEVICES));
     char position[24];
     if (has_cursor) snprintf(position, sizeof position, "%u / %u", selected + 1, count);
     else snprintf(position, sizeof position, "%u", count);
@@ -533,20 +545,23 @@ static void devices(const bt_ipc_state_t *ipc, int cursor, bool paired, bool foc
             const uint8_t link = (player >= 1u && player <= 4u) ? ipc->player_link[player - 1u]
                                                                 : BT_LINK_DOWN;
             if (link == BT_LINK_UP) {
-                status_badge(MAIN_X + MAIN_W - 182, y + 11, "BT CONECTADO", LIME, INK);
+                status_badge_right((float)(MAIN_X + MAIN_W - 28), y + 11,
+                                   bt_i18n_str(BT_STR_BADGE_BT_CONNECTED), LIME, INK);
             } else if (link == BT_LINK_CONNECTING) {
-                status_badge(MAIN_X + MAIN_W - 172, y + 11, "CONECTANDO", GOLD, INK);
+                status_badge_right((float)(MAIN_X + MAIN_W - 28), y + 11,
+                                   bt_i18n_str(BT_STR_BADGE_CONNECTING), GOLD, INK);
             } else {
-                char right[20];
+                char right[24];
                 if (player >= 1u && player <= 4u)
-                    snprintf(right, sizeof right, "Jogador %u", player);
+                    snprintf(right, sizeof right, bt_i18n_str(BT_STR_PLAYER_FMT), player);
                 else
-                    snprintf(right, sizeof right, "Sem jogador");
+                    snprintf(right, sizeof right, "%s", bt_i18n_str(BT_STR_LIST_NO_PLAYER));
                 const float rw = dash_text_width(DASH_BODY, right);
                 dash_text(DASH_BODY, (float)(MAIN_X + MAIN_W - 30) - rw, y + 32, rw + 4.0f, MUTED, right);
             }
         } else if (bt_manager_find_paired(ipc, addr)) {
-            status_badge(MAIN_X + MAIN_W - 150, y + 11, "JÁ PAREADO", GOLD_BG, GOLD);
+            status_badge_right((float)(MAIN_X + MAIN_W - 28), y + 11,
+                               bt_i18n_str(BT_STR_BADGE_ALREADY_PAIRED), GOLD_BG, GOLD);
         } else {
             const float aw = dash_text_width(DASH_BODY, address);
             dash_text(DASH_BODY, (float)(MAIN_X + MAIN_W - 30) - aw, y + 32, aw + 4.0f, MUTED, address);
@@ -556,9 +571,8 @@ static void devices(const bt_ipc_state_t *ipc, int cursor, bool paired, bool foc
 
 static void remap(const bt_ipc_state_t *ipc, const bt_remap_wizard_t *wizard) {
     const bt_player_slot_t *slot = &ipc->slots[wizard->slot_idx];
-    dash_text(DASH_LABEL, LEFT, 160, 1152, LIME, "Remapeamento");
-    dash_text(DASH_BODY, LEFT, 192, 1152, WHITE,
-              "Pressione o botão do controle para a ação destacada.");
+    dash_text(DASH_LABEL, LEFT, 160, 1152, LIME, bt_i18n_str(BT_STR_REMAP_TITLE));
+    dash_text(DASH_BODY, LEFT, 192, 1152, WHITE, bt_i18n_str(BT_STR_REMAP_PROMPT));
     for (unsigned i = 0; i < BT_X360_MAP_SLOTS; i++) {
         const float x = (float)LEFT + (float)(i / 8) * 584.0f;
         const float y = 214.0f + (float)(i % 8) * 42.0f;
@@ -567,7 +581,8 @@ static void remap(const bt_ipc_state_t *ipc, const bt_remap_wizard_t *wizard) {
         dash_rect(x, y, 568, 36, active ? LIME : PANEL);
         dash_text(DASH_BODY, x + 16, y + 25, 250, fg, bt_x360_slot_name(i));
         dash_text(DASH_BODY, x + 278, y + 25, 268, fg,
-                  active ? "Aguardando botão" : bt_raw_bit_name(slot->map.raw_bit_for_x360[i]));
+                  active ? bt_i18n_str(BT_STR_REMAP_WAITING)
+                         : bt_raw_bit_name(slot->map.raw_bit_for_x360[i]));
     }
 }
 

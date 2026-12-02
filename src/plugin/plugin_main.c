@@ -4,6 +4,7 @@
 #include "../hci/hci_le.h"
 #include "../transport/bt_usb_transport.h"
 #include "../manager/console_mailbox.h"
+#include "../manager/bt_i18n.h"
 #include "../manager/bt_phase1.h"
 #include "../manager/bt_pair_session.h"
 #include "../manager/bt_trace.h"
@@ -1535,6 +1536,24 @@ void plugin_main(HANDLE module) {
     xsdk_plugin_log("bt360_proto: loaded (kernel %u.%u.%u.%u)\n",
                     XboxKrnlVersion->major, XboxKrnlVersion->minor,
                     XboxKrnlVersion->build, XboxKrnlVersion->qfe);
+    {
+        uint8_t xbuf[4] = { 0 };
+        uint16_t req = 0;
+        const NTSTATUS lstatus = ExGetXConfigSetting(XCONFIG_USER_CATEGORY, XCONFIG_USER_LANGUAGE,
+                                                     xbuf, sizeof xbuf, &req);
+        uint32_t xlang = 1u; /* English default if ExGetXConfigSetting fails */
+        if (NT_SUCCESS(lstatus)) {
+            if (req == 1u) xlang = xbuf[0];
+            else if (req == 4u)
+                xlang = ((uint32_t)xbuf[0] << 24) | ((uint32_t)xbuf[1] << 16) |
+                        ((uint32_t)xbuf[2] << 8) | (uint32_t)xbuf[3];
+            else if (req >= 1u) xlang = xbuf[0];
+        }
+        const bt_lang_t lang = bt_i18n_from_xbox_language(xlang);
+        bt_i18n_set(lang);
+        xsdk_plugin_log("i18n: xconfig status=0x%08X req=%u raw=%u -> %s",
+                        (unsigned)lstatus, (unsigned)req, (unsigned)xlang, bt_i18n_code(lang));
+    }
 
     int rc = x360_usbd_resolve_ordinals();
     /* rc == 0 only past the USB HAL's retail 17559 layout guard (build and kernel pointers). */

@@ -9,6 +9,7 @@ add_library(bt360_proto OBJECT
     ../manager/console_mailbox.c
     ../manager/bt_trace.c
     ../manager/bt_phase1.c
+    ../manager/bt_i18n.c
     ../manager/bt_pair_session.c
     ../manager/bt_manager.c
     ../hid/ds4_bt.c

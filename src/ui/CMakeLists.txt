@@ -18,6 +18,7 @@ add_executable(BTManager
     "${DASHBOARD_ATLAS}"
     ../manager/bt_manager.c
     ../manager/bt_phase1.c
+    ../manager/bt_i18n.c
     ../manager/bt_trace.c
     ../hid/ds4_bt.c
     ../hci/hci_core.c

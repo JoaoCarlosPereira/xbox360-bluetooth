@@ -1,5 +1,6 @@
 #include "bt_manager.h"
 #include "../hid/ds4_bt.h"
+#include "bt_i18n.h"
 #include "bt_phase1.h"
 #include <string.h>
 
@@ -694,8 +695,11 @@ void bt_ui_handle_input(bt_ui_model_t *m, bt_ipc_state_t *ipc, uint16_t btns) {
                     ipc->player_link[pd->player - 1u] != BT_LINK_DOWN;
                 if (!already_active &&
                     bt_manager_active_bt_count(ipc) >= (int)BT_MAX_ACTIVE_BT_LINKS) {
-                    static const char msg[] = "Limite de 2 controles BT ativos. Desconecte um primeiro.";
-                    memcpy(ipc->status_msg, msg, sizeof msg);
+                    const char *msg = bt_i18n_str(BT_STR_STATUS_LIMIT_2_ACTIVE);
+                    size_t n = 0;
+                    while (n + 1u < sizeof(ipc->status_msg) && msg[n]) n++;
+                    memcpy(ipc->status_msg, msg, n);
+                    ipc->status_msg[n] = '\0';
                 } else {
                     bt_ipc_issue_cmd(ipc, BT_IPC_CMD_CONNECT_PAIRED, pd->bd_addr, 0);
                 }

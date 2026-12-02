@@ -1,4 +1,5 @@
 #include "../manager/bt_phase1.h"
+#include "../manager/bt_i18n.h"
 #include "../manager/console_mailbox.h"
 
 #include <assert.h>
@@ -352,6 +353,65 @@ static void test_sta_01_mailbox_keeps_usb_and_stage(void)
     printf("[PASS] STA-01 mailbox preserva usb_status e adapter_stage\n");
 }
 
+static bool is_valid_latin1_utf8(const char *s)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p) {
+        if (*p < 0x80u) {
+            p++;
+        } else if ((*p == 0xC2u || *p == 0xC3u) && (p[1] & 0xC0u) == 0x80u) {
+            p += 2;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void test_i18n_all_languages(void)
+{
+    assert(bt_i18n_from_xbox_language(1u) == BT_LANG_EN);
+    assert(bt_i18n_from_xbox_language(3u) == BT_LANG_DE);
+    assert(bt_i18n_from_xbox_language(4u) == BT_LANG_FR);
+    assert(bt_i18n_from_xbox_language(5u) == BT_LANG_ES);
+    assert(bt_i18n_from_xbox_language(6u) == BT_LANG_IT);
+    assert(bt_i18n_from_xbox_language(9u) == BT_LANG_PT);
+    assert(bt_i18n_from_xbox_language(2u) == BT_LANG_EN); /* Japanese -> English fallback */
+
+    bt_lang_t parsed = BT_LANG_EN;
+    assert(bt_i18n_from_locale_str("pt-BR", &parsed) && parsed == BT_LANG_PT);
+    assert(bt_i18n_from_locale_str("English", &parsed) && parsed == BT_LANG_EN);
+    assert(bt_i18n_from_locale_str("es-ES.xzp", &parsed) && parsed == BT_LANG_ES);
+    assert(bt_i18n_from_locale_str("Français", &parsed) && parsed == BT_LANG_FR);
+    assert(bt_i18n_from_locale_str("Deutsch", &parsed) && parsed == BT_LANG_DE);
+    assert(bt_i18n_from_locale_str("Italiano", &parsed) && parsed == BT_LANG_IT);
+
+    for (unsigned lang = 0; lang < (unsigned)BT_LANG_COUNT; lang++) {
+        bt_i18n_set((bt_lang_t)lang);
+        assert(bt_i18n_get() == (bt_lang_t)lang);
+        assert(bt_phase1_phrase_text(BT_PHRASE_NONE) == NULL);
+        for (uint32_t pid = BT_PHRASE_ADAPTER_READY; pid <= BT_PHRASE_ADAPTER_FW_MISSING; pid++) {
+            const char *p = bt_phase1_phrase_text(pid);
+            assert(p != NULL && p[0] != '\0');
+            assert(strlen(p) < 64u);
+            assert(is_valid_latin1_utf8(p));
+        }
+        for (unsigned sid = 0; sid < (unsigned)BT_STR_COUNT; sid++) {
+            const char *s = bt_i18n_str((bt_str_id_t)sid);
+            assert(s != NULL && s[0] != '\0');
+            assert(is_valid_latin1_utf8(s));
+            if (sid >= (unsigned)BT_STR_STATUS_LIMIT_2_ACTIVE)
+                assert(strlen(s) < 64u);
+        }
+        assert(bt_i18n_is_warning_status(bt_i18n_str(BT_STR_STATUS_LIMIT_2_ACTIVE)));
+        assert(bt_i18n_is_warning_status(bt_i18n_str(BT_STR_STATUS_BT_INIT_FAILED)));
+        assert(bt_i18n_is_warning_status(bt_phase1_phrase_text(BT_PHRASE_ADAPTER_DISCONNECTED)));
+        assert(bt_i18n_is_warning_status(bt_phase1_phrase_text(BT_PHRASE_ADAPTER_FW_MISSING)));
+    }
+    bt_i18n_set(BT_LANG_PT);
+    printf("[PASS] i18n 6 idiomas (PT/EN/ES/FR/DE/IT), Latin-1 e limite 64B\n");
+}
+
 int main(void)
 {
     test_adp_02_no_ugreen();
@@ -371,5 +431,6 @@ int main(void)
     test_sta_01_mailbox_ready_phrase();
     test_sta_01_mailbox_disconnected_player2();
     test_sta_01_mailbox_keeps_usb_and_stage();
+    test_i18n_all_languages();
     return 0;
 }
