@@ -3,15 +3,17 @@
 # Xbox 360 Native USB Bluetooth (`xbox360-bluetooth`)
 
 [![Platform](https://img.shields.io/badge/Platform-Xbox%20360%20(PowerPC)-107C10?logo=xbox)](docs/xbox360-usb.md)
-[![Language](https://img.shields.io/badge/Language-C11%20(zero--alloc%2C%20zero--FPU)-00599C?logo=c)](src/README.md)
-[![Controllers](https://img.shields.io/badge/Controllers-PS4%20%7C%20PS5%20%7C%20Xbox%20BT-blue)](#controller-compatibility)
+[![Release](https://img.shields.io/github/v/release/JoaoCarlosPereira/xbox360-bluetooth?label=Release&color=107C10)](https://github.com/JoaoCarlosPereira/xbox360-bluetooth/releases/latest)
+[![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
+[![Language](https://img.shields.io/badge/Language-C11%20(xsdk%2C%20zero--FPU)-00599C?logo=c)](src/README.md)
+[![Controllers](https://img.shields.io/badge/Controllers-PS4%20%7C%20PS5%20%7C%20Xbox%20BT-blue)](#controllers)
 [![Community Testers Welcome](https://img.shields.io/badge/Testers-Welcome!-orange)](https://github.com/JoaoCarlosPereira/xbox360-bluetooth/issues/new?template=hardware-report.yml)
 
 **Use PlayStation (DualShock 4 / DualSense) and modern Xbox (One S / Elite 2 / Series X\|S) Bluetooth controllers on a modded Xbox 360 with a cheap $5 USB Bluetooth dongle — no Brook Wingman or external converter required.**
 
-`xbox360-bluetooth` is an open-source, from-scratch Bluetooth stack (USB HCI + L2CAP HID + BLE/HOGP) written in pure C11 for the Xbox 360 kernel. It runs as a resident **DashLaunch plugin** (`bt360_proto.xex`) paired with a native 720p **UI app** (`BTManager.xex`) for Aurora. Games and Aurora see your Bluetooth controllers as native Xbox 360 gamepads with full analog sticks, triggers, Guide button, and rumble.
+`xbox360-bluetooth` is an open-source, from-scratch Bluetooth stack (USB HCI + L2CAP HID + BLE/HOGP) written in pure C11 and built with the open-source **xsdk** PowerPC toolchain (no proprietary Microsoft XDK required). It runs as a resident **DashLaunch plugin** (`bt360_proto.xex`) paired with a native 720p **UI app** (`BTManager.xex`). Games and dashboards see your Bluetooth controllers as native Xbox 360 gamepads with full analog sticks, triggers, Guide button, and rumble.
 
-> **Ready-to-use binaries** are included in the [`xbox/`](xbox/) folder — no compilation needed to try it on your console.
+> **Ready-to-use binaries & auto-installer** are available in **[Releases](https://github.com/JoaoCarlosPereira/xbox360-bluetooth/releases/latest)** (and in [`xbox/`](xbox/)) — no compilation needed.
 
 ---
 
@@ -22,7 +24,10 @@
 - **Original Xbox 360 controller stays on Player 1:** When plugged in or synced, your stock 360 controller stays isolated on P1 while Bluetooth controllers automatically take the next available player slots.
 - **Auto-reconnect on boot:** Stores up to 4 paired controllers and their Link Keys in `Usb:\bt_devices.ini`. On subsequent boots, just press the PS or Xbox button to reconnect — no need to reopen the app.
 - **Native Rumble & Guide Button:** In-game vibration is forwarded directly to Bluetooth controllers, and the PS / Xbox button triggers the Xbox Guide.
-- **Native 720p Companion App (`BTManager.xex`):** Pair, disconnect, swap player slots, identify controllers (`LB` + hold `SHARE` / `Create` / `View`), or forget devices right from Aurora.
+- **Native 720p Companion App (`BTManager.xex`):** Pair, disconnect, swap player slots, identify controllers (`LB` + hold `SHARE` / `Create` / `View`), or forget devices right from your dashboard.
+- **Automatic 6-Language UI & Notifications:** Automatically detects your Xbox 360 system language (**English, Português, Español, Français, Deutsch, Italiano**) for both the app UI and system `XNotify` toasts.
+- **Works on any dashboard:** Automatically initializes USB on **Aurora**, **Freestyle Dash (`default.xex`)**, **XeXMenu**, stock **`dash.xex`**, or when opening **`BTManager.xex`** directly — while safely skipping transient boot/exploit stages (**ABadAvatar / XeUnshackle**).
+- **1-Click Auto-Installer:** Install over **FTP** (enter your console IP) or via **USB/HDD** connected to your PC — standalone `install.bat` on Windows (no Python needed) or `install.py` on Linux/macOS.
 - **Auto-sleep:** Idle Bluetooth controllers automatically power off after 15 minutes to save battery.
 
 ---
@@ -54,8 +59,8 @@
 
 ## Requirements
 
-- Modded Xbox 360 running **DashLaunch + Aurora** (tested on retail kernel `2.0.17559.0` with **ABadAvatar + XeUnshackle**).
-- FAT32 USB drive (the same drive Aurora boots from).
+- Modded Xbox 360 with **DashLaunch** (**ABadAvatar / XeUnshackle**, **RGH**, or **JTAG** on retail kernel `2.0.17559.0`), running **Aurora**, **Freestyle Dash**, **XeXMenu**, or stock dashboard.
+- FAT32 USB drive or internal HDD.
 - A standard USB Bluetooth adapter (`0xE0/0x01/0x01`).
 - **Disable conflicting input plugins:** Do **not** run `hiddriver360` or `X360Remap` at the same time — they hook the same XamInput calls and will conflict.
 
@@ -72,10 +77,10 @@
   ```
 
 The installer lets you choose:
-1. **FTP over network** — enter your Xbox 360 IP (Aurora / Freestyle / XeXMenu FTP), pick `Usb0` or `Hdd1`, and it uploads all files automatically.
+1. **FTP over network** — enter your Xbox 360 IP (press **Enter** for default port `21` and credentials `xboxftp`/`xboxftp`, with automatic fallback to `xbox`/`xbox`), pick `Usb0` or `Hdd1`, and it uploads all files automatically.
 2. **Local USB / HDD drive** — plug your Xbox 360 USB drive into your PC and select it.
 
-It automatically downloads & verifies the latest release (if run standalone), backs up your existing `launch.ini`, and registers `bt360_proto.xex` in the first free DashLaunch `plugin1..plugin5` slot.
+It automatically downloads & verifies the latest release (`SHA256SUMS.txt`), backs up your existing `launch.ini` (`launch.ini.bak-...`), and registers `bt360_proto.xex` in the first free DashLaunch `plugin1..plugin5` slot.
 
 ### Option B: Manual Installation
 
@@ -83,8 +88,8 @@ Download the 4 files from the [latest Release](https://github.com/JoaoCarlosPere
 
 | File | Size | Destination on Xbox 360 |
 | :--- | ---: | :--- |
-| `bt360_proto.xex` | 172,032 B | `Usb:\Apps\BTManager\` |
-| `BTManager.xex` | 1,310,720 B | `Usb:\Apps\BTManager\` |
+| `bt360_proto.xex` | 196,608 B | `Usb:\Apps\BTManager\` |
+| `BTManager.xex` | 1,323,008 B | `Usb:\Apps\BTManager\` |
 | `rtl8761bu_fw.bin` | 44,484 B | `Usb:\bt_fw\` or root `Usb:\` *(Realtek only)* |
 | `rtl8761bu_config.bin` | 6 B | `Usb:\bt_fw\` or root `Usb:\` *(Realtek only)* |
 
@@ -101,9 +106,9 @@ Download the 4 files from the [latest Release](https://github.com/JoaoCarlosPere
    ```
    *(If `plugin1` is already taken, use `plugin2`–`plugin5`.)*
 4. Plug your USB Bluetooth dongle into any USB port on the Xbox 360 and leave it connected.
-5. Boot your console normally into **Aurora**.
-6. Wait ~15 seconds on Aurora. Your USB drive will blink once as the plugin re-arms the USB bus so the kernel hands over the already-connected dongle. Wait for the **"Adaptador Bluetooth pronto"** notification.
-7. Launch the **Bluetooth** app (`BTManager.xex`) from Aurora.
+5. Boot your console normally into your dashboard (**Aurora**, **Freestyle Dash**, etc.).
+6. Wait ~15 seconds on the dashboard (or ~3 seconds if you open `BTManager.xex` immediately). Your USB drive will blink once as the plugin re-arms the USB bus so the kernel hands over the already-connected dongle. Wait for the **"Bluetooth adapter ready"** notification.
+7. Launch **BTManager** (`BTManager.xex`).
 
 > **Note:** `bt360_proto.xex` is loaded on full boot (updating it requires a reboot). `BTManager.xex` can be updated and relaunched anytime without rebooting.
 
@@ -128,8 +133,17 @@ Once paired, the controller address and Link Key are saved to `Usb:\bt_devices.i
 - **Gamepads only:** Keyboards, mice, and Bluetooth headsets are not supported.
 - **Max 2 active BT controllers** simultaneously (4 saved in memory).
 - **Native Profile Sign-In screen ("Sign In") & Guide HUD:** Keystroke injection (`XamInputGetKeystroke`) for native system menus is still being confirmed on hardware; if a BT controller doesn't navigate the profile picker, use an original 360 controller to exit that screen.
-- **One-time USB bus re-arm:** Happens ~15 seconds after Aurora loads (USB devices briefly disconnect and reconnect once). Leave both the USB drive and Bluetooth dongle plugged in.
-- **Missing Realtek firmware:** If a Realtek dongle requires external firmware and the `.bin` files are missing, the plugin displays `"Firmware do adaptador ausente no USB."`.
+- **One-time USB bus re-arm:** Happens ~15 seconds after your dashboard loads (or ~3 seconds if you open `BTManager.xex` directly). USB devices briefly disconnect and reconnect once — leave both the USB drive and Bluetooth dongle plugged in.
+- **Missing Realtek firmware:** If a Realtek dongle requires external firmware and the `.bin` files are missing, the plugin displays `"Adapter firmware missing on USB."` (in your console's language).
+
+---
+
+## Diagnostic Logs
+
+If you hit an issue or want to report a new dongle/controller, attach the logs saved on your Xbox 360:
+- `Usb0:\bt360_trace.log` and `Hdd1:\bt360_trace.log` — unified trace (plugin + app)
+- `Usb0:\bt360_diag.log` — plugin diagnostic log
+- `Usb0:\Apps\BTManager\btmanager.log` — UI app log
 
 ---
 
@@ -137,7 +151,7 @@ Once paired, the controller address and Link Key are saved to `Usb:\bt_devices.i
 
 For developers, reverse engineers, and contributors:
 
-- **Pure C11, zero `malloc`, zero FPU/VMX:** Built with `xsdk-gcc` targeting Big-Endian PowerPC (`xboxkrnl.exe` retail `17559`), avoiding floating-point and VMX registers inside kernel/interrupt hooks.
+- **Pure C11, zero `malloc`, zero FPU/VMX:** Built with the open-source `xsdk-gcc` toolchain targeting Big-Endian PowerPC (`xboxkrnl.exe` retail `17559`), avoiding floating-point and VMX registers inside kernel/interrupt hooks.
 - **Direct Kernel USB Transport:** Talks directly to `xboxkrnl.exe` `Usbd*` ordinals (`740–759`) with `UsbTrb` / `UsbControlTrb`, Interrupt IN event reassembly, and Bulk ACL transfer.
 - **Custom Protocol Stack:** Implements HCI, SSP (`NoInputNoOutput`), Link Key persistence, Realtek EPATCH v1 firmware uploader, L2CAP HID (`PSM 0x0011` / `0x0013`), and BLE/HOGP.
 - **Hybrid Plugin + IPC UI:** `bt360_proto.xex` runs resident in memory; `BTManager.xex` communicates with it via a lightweight IPC mailbox and renders a 720p UI over `xsdk`.
@@ -148,3 +162,9 @@ Explore the codebase and docs:
 - Xbox 360 USB kernel internals: [`docs/xbox360-usb.md`](docs/xbox360-usb.md)
 - USB Bluetooth HCI & chipset compatibility: [`docs/bluetooth-hci.md`](docs/bluetooth-hci.md) · [`docs/compatibility.md`](docs/compatibility.md)
 - Development handoff & test log: [`STATUS.md`](STATUS.md)
+
+---
+
+## License
+
+Licensed under the **GNU General Public License v3.0** — see [`LICENSE`](LICENSE) for details.

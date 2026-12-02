@@ -16,12 +16,15 @@ A pasta [`xbox/`](xbox/) já traz os arquivos prontos. Não é preciso compilar 
 - Pedir o guia do Xbox pelo botão PS (ou botão Xbox).
 - Achar qual controle é qual: LB e, no controle Bluetooth, segurar SHARE / Create / View.
 - Trocar o jogador, desconectar ou esquecer um controle pela tela Bluetooth.
+- **Tradução automática em 6 idiomas:** o app (`BTManager.xex`) e as notificações do plugin (`XNotify`) seguem automaticamente o idioma do sistema do Xbox 360 (**Português, Inglês, Espanhol, Francês, Alemão e Italiano**).
+- **Compatível com qualquer dashboard:** funciona em **Aurora**, **Freestyle Dash (`default.xex`)**, **XeXMenu**, dashboard original (`dash.xex`) ou abrindo o **`BTManager.xex`** diretamente.
+- **Auto-instalador 1-clique:** instala via **FTP** (informando o IP do Xbox) ou via **pendrive/HD USB** no PC — `install.bat` standalone no Windows (sem precisar de Python) ou `install.py` no Linux/macOS.
 - Desligar sozinho um controle Bluetooth parado por 15 minutos. O botão PS/Xbox liga de novo.
 
 ## Requisitos
 
-- Xbox 360 com ABadAvatar, XeUnshackle, DashLaunch e Aurora. O teste foi feito no kernel retail `2.0.17559.0`.
-- Disco USB em FAT32, o mesmo de onde a Aurora abre.
+- Xbox 360 desbloqueado com **DashLaunch** (**ABadAvatar / XeUnshackle**, **RGH** ou **JTAG** no kernel retail `2.0.17559.0`), rodando **Aurora**, **Freestyle Dash**, **XeXMenu** ou dashboard original.
+- Disco USB em FAT32 ou HD interno.
 - Adaptador Bluetooth USB padrão (`0xE0/0x01/0x01`).
   - **Validado no Xbox 360:** UGREEN `2B89:8761` (Realtek RTL8761BU).
   - **Suporte genérico ativo (em validação pela comunidade):** dongles baratos Plug & Play sem firmware externo (CSR8510 / clones `0A12:0001`, Barrot `33FA:0010`, Actions `10D7:B012`) e outras marcas com chip Realtek RTL8761B/BU/A ou RTL8821C (como TP-Link UB500, Orico, Baseus e genéricos `0BDA:8771`). Adaptadores Intel (`8087:*`) não são suportados.
@@ -32,14 +35,14 @@ Deixe de fora, ao mesmo tempo, o hiddriver360 e o X360Remap. Os dois também inj
 
 ## Arquivos prontos
 
-Baixe a pasta [`xbox/`](xbox/) deste repositório. São quatro arquivos:
+Baixe os arquivos na **[última Release](https://github.com/JoaoCarlosPereira/xbox360-bluetooth/releases/latest)** (ou na pasta [`xbox/`](xbox/)). São quatro arquivos:
 
 | Arquivo | Tamanho | Para onde vai no Xbox |
 | :--- | ---: | :--- |
-| `bt360_proto.xex` | 172032 | `Usb:\Apps\BTManager\` |
-| `BTManager.xex` | 1310720 | `Usb:\Apps\BTManager\` |
-| `rtl8761bu_fw.bin` | 44484 | raiz de `Usb:\` |
-| `rtl8761bu_config.bin` | 6 | raiz de `Usb:\` |
+| `bt360_proto.xex` | 196.608 B | `Usb:\Apps\BTManager\` |
+| `BTManager.xex` | 1.323.008 B | `Usb:\Apps\BTManager\` |
+| `rtl8761bu_fw.bin` | 44.484 B | `Usb:\bt_fw\` ou raiz de `Usb:\` |
+| `rtl8761bu_config.bin` | 6 B | `Usb:\bt_fw\` ou raiz de `Usb:\` |
 
 Os dois `.bin` são o firmware público do RTL8761BU (`rtl_bt/rtl8761bu_fw.bin` e `rtl8761bu_config.bin` do linux-firmware), sem alteração. O plugin procura o firmware primeiro em `Usb:\bt_fw\` e depois na raiz `Usb:\` (`\Device\Mass0\`). Adaptadores que não precisam de firmware externo (CSR8510, Barrot, Actions) funcionam sem copiar os `.bin`.
 
@@ -56,10 +59,10 @@ O `bt360_proto.xex` sobe com o console e fica residente. O `BTManager.xex` é o 
   ```
 
 O instalador permite escolher entre:
-1. **FTP pela rede** — informe o IP do Xbox 360 (FTP da Aurora / Freestyle / XeXMenu) e escolha o volume (`Usb0` ou `Hdd1`).
+1. **FTP pela rede** — informe o IP do Xbox 360 (aperte **Enter** para porta padrão `21` e login `xboxftp`/`xboxftp`, com fallback automático para `xbox`/`xbox`) e escolha o volume (`Usb0` ou `Hdd1`).
 2. **Pendrive / HD USB no PC** — conecte o disco do Xbox no computador e selecione o caminho.
 
-Ele copia todos os arquivos automaticamente, faz backup do seu `launch.ini` existente (`launch.ini.bak-...`) e registra o `bt360_proto.xex` no primeiro slot livre (`plugin1..plugin5`) do DashLaunch.
+Ele baixa e valida a última Release (`SHA256SUMS.txt`), copia todos os arquivos automaticamente, faz backup do seu `launch.ini` existente (`launch.ini.bak-...`) e registra o `bt360_proto.xex` no primeiro slot livre (`plugin1..plugin5`) do DashLaunch.
 
 ### Opção B: Instalação Manual
 
@@ -102,9 +105,20 @@ Com dois controles Bluetooth já ligados, a tela avisa "Limite de 2 controles BT
 - Até dois controles Bluetooth ficam ligados ao mesmo tempo. A biblioteca guarda quatro.
 - Com o controle original ligado, ele permanece isolado no jogador 1 e os controles Bluetooth ocupam os jogadores seguintes (cada controle comanda apenas o seu próprio jogador).
 - A tela nativa de perfil ("Entrar") e o guia do sistema pedem tecla, e esse caminho está nesta versão ainda sem um boot de confirmação. Se o controle Bluetooth não mover essa lista, use o controle original para sair dela.
-- O rearme do USB acontece uma vez, cerca de 15 segundos depois que a Aurora está na tela. Nesse instante os dispositivos USB caem e voltam. Deixe o adaptador e o disco no lugar.
+- O rearme do USB acontece uma vez, cerca de 15 segundos depois que a dashboard está na tela (ou ~3 segundos ao abrir o `BTManager.xex` diretamente). Nesse instante os dispositivos USB caem e voltam. Deixe o adaptador e o disco no lugar.
 - Em adaptadores Realtek que exigem patch externo, sem os `.bin` em `Usb:\bt_fw\` (ou na raiz) o plugin avisa `"Firmware do adaptador ausente no USB."`.
+
+## Logs de diagnóstico
+
+Para depurar ou relatar um novo adaptador/controle, os logs são salvos em:
+- `Usb0:\bt360_trace.log` e `Hdd1:\bt360_trace.log` — trace unificado (plugin + app)
+- `Usb0:\bt360_diag.log` — log principal do plugin
+- `Usb0:\Apps\BTManager\btmanager.log` — log da interface
 
 ## Código e notas de desenvolvimento
 
-Quem for alterar o projeto parte de [`src/`](src/README.md). O handoff do que o console já mostrou está em [`STATUS.md`](STATUS.md). A pesquisa de USB, HCI e arquitetura está em [`docs/`](docs/feasibility.md).
+Compilado 100% com a toolchain open-source **xsdk** (GCC PowerPC, sem XDK proprietário da Microsoft). Quem for alterar o projeto parte de [`src/`](src/README.md). O handoff do que o console já mostrou está em [`STATUS.md`](STATUS.md). A pesquisa de USB, HCI e arquitetura está em [`docs/`](docs/feasibility.md).
+
+## Licença
+
+Licenciado sob a **GNU General Public License v3.0** — veja [`LICENSE`](LICENSE).
