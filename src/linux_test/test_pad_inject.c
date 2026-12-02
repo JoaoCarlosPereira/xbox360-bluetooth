@@ -698,6 +698,37 @@ static void test_overlay_keeps_official_buttons(void) {
     printf("[PASS] leitura do usuario 0 guarda o controle oficial e soma o DS4\n");
 }
 
+static void test_menu_overlay_moves_the_guide(void) {
+    x360_gamepad_state_t slot;
+    x360_gamepad_state_t paired;
+    x360_key_tracker_t tracker;
+    x360_keystroke_t key;
+    memset(&slot, 0, sizeof slot);
+    memset(&paired, 0, sizeof paired);
+    slot.buttons = X360_BTN_A;
+    slot.thumb_ly = 100;
+    paired.buttons = (uint16_t)(X360_BTN_B | X360_BTN_GUIDE);
+    paired.thumb_ly = 25000;
+    x360_pad_overlay_menu(&slot, &paired);
+    assert((slot.buttons & X360_BTN_A) != 0u);
+    assert((slot.buttons & X360_BTN_B) != 0u);
+    assert((slot.buttons & X360_BTN_GUIDE) == 0u);
+    assert(slot.thumb_ly == 25000);
+    slot.thumb_ly = 20000;
+    paired.thumb_ly = -25000;
+    x360_pad_overlay_menu(&slot, &paired);
+    assert(slot.thumb_ly == 20000);
+
+    memset(&tracker, 0, sizeof tracker);
+    memset(&paired, 0, sizeof paired);
+    memset(&key, 0, sizeof key);
+    paired.buttons = X360_BTN_A;
+    assert(x360_pad_keystroke_filter(&tracker, &paired, 0u, &key, 0u, 1000u) ==
+           X360_PAD_ERROR_SUCCESS);
+    assert(key.virtual_key == 0x5800u && key.flags == X360_KEY_DOWN);
+    printf("[PASS] painel: o pareado move o usuario 0 sem apagar o oficial\n");
+}
+
 int main(void) {
     test_pad_01_no_pairing_no_write();
     test_pad_02_official_on_1_goes_to_2();
@@ -711,6 +742,7 @@ int main(void) {
     test_pad_10_set_state_filter();
     test_pad_11_read_state_filter();
     test_overlay_keeps_official_buttons();
+    test_menu_overlay_moves_the_guide();
     test_pad_12_bind_verdict_and_context();
     test_pad_13_context_rule();
     test_pad_14_held_direction_is_one_packet();

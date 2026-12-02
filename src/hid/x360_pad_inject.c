@@ -303,6 +303,29 @@ void x360_pad_overlay_player1(x360_gamepad_state_t *slot, const x360_gamepad_sta
     slot->thumb_ry = axis_or_rest(slot->thumb_ry, extra.thumb_ry);
 }
 
+static bool axis_idle(int16_t v) {
+    return (int32_t)v > -8000 && (int32_t)v < 8000;
+}
+
+void x360_pad_overlay_menu(x360_gamepad_state_t *official, const x360_gamepad_state_t *paired) {
+    if (!official || !paired) return;
+    x360_gamepad_state_t extra = *paired;
+    extra.buttons = (uint16_t)(extra.buttons & (uint16_t)~X360_BTN_GUIDE);
+    official->buttons = (uint16_t)(official->buttons | extra.buttons);
+    if (official->left_trigger < 30u && extra.left_trigger >= 30u)
+        official->left_trigger = extra.left_trigger;
+    if (official->right_trigger < 30u && extra.right_trigger >= 30u)
+        official->right_trigger = extra.right_trigger;
+    if (axis_idle(official->thumb_lx) && !axis_idle(extra.thumb_lx))
+        official->thumb_lx = extra.thumb_lx;
+    if (axis_idle(official->thumb_ly) && !axis_idle(extra.thumb_ly))
+        official->thumb_ly = extra.thumb_ly;
+    if (axis_idle(official->thumb_rx) && !axis_idle(extra.thumb_rx))
+        official->thumb_rx = extra.thumb_rx;
+    if (axis_idle(official->thumb_ry) && !axis_idle(extra.thumb_ry))
+        official->thumb_ry = extra.thumb_ry;
+}
+
 /* Bit do botão Xbox -> VK_PAD_*. O guia (0x0400) não vira tecla. */
 static const uint16_t k_pad_vk[16] = {
     0x5810u, 0x5811u, 0x5812u, 0x5813u, /* cima, baixo, esquerda, direita */
@@ -390,7 +413,8 @@ uint32_t x360_pad_keystroke_filter(x360_key_tracker_t *tracker, const x360_gamep
         if (ours != X360_PAD_ERROR_SUCCESS && key) memset(key, 0, sizeof *key);
         return ours;
     }
-    if (original_status == 0u) {
+    /* Sucesso com tecla vazia é ocioso. Tratar como tecla some com o pareado. */
+    if (original_status == 0u && key && key->virtual_key != 0u) {
         if (ds4) (void)x360_pad_keystroke_next(tracker, ds4, user_index, now_ms, &ignored);
         return original_status;
     }

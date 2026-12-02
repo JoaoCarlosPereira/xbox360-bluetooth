@@ -673,7 +673,9 @@ static bool g_pad_bound;              /* the DS4 context is registered in XAM */
 static uint8_t g_pad_bound_player;
 static uint8_t g_pad_user = 0xFFu;
 static bool g_guide_was_down;
+static bool g_guide_seen_up; /* bit preso no repouso nao abre o painel */
 static bool g_guide_latched; /* PS abriu o painel; o segundo toque fecha. Sem consultar o XAM. */
+static bool g_on_dash;        /* dash.xex: o menu lê o usuário 0, o controle oficial */
 static uint32_t g_guide_last_ms;
 typedef void (*xenon_press_fn)(uint32_t user_index);
 static xenon_press_fn g_xenon_press;
@@ -722,7 +724,29 @@ static uint32_t hook_read_state(uint32_t context, uint32_t *packet, INPUT_GAMEPA
         : x360_pad_inject_filter_read_state(&g_pad, is0, status, packet,
                                             (x360_gamepad_state_t *)gamepad);
     if (result == X360_PAD_ERROR_SUCCESS && status != X360_PAD_ERROR_SUCCESS && unk) *unk = 0u;
-    /* Cada controle responde apenas ao seu próprio contexto XAM (sem somar no jogador 1). */
+    /* No dashboard e com o painel aberto, o sistema lê o controle oficial (usuário 0).
+     * O pareado entra nessa leitura sem substituir o que o oficial está segurando. */
+    if (!is0 && !is1 && result == X360_PAD_ERROR_SUCCESS && gamepad &&
+        (g_guide_latched || g_on_dash)) {
+        x360_gamepad_state_t before;
+        memcpy(&before, gamepad, sizeof before);
+        x360_pad_snapshot_t snap;
+        if (g_pad_bound) {
+            snap = x360_pad_inject_snapshot(&g_pad);
+            if (snap.active && snap.player > 1u)
+                x360_pad_overlay_menu((x360_gamepad_state_t *)gamepad, &snap.state);
+        }
+        if (g_pad2_bound) {
+            snap = x360_pad_inject_snapshot(&g_pad2);
+            if (snap.active && snap.player > 1u)
+                x360_pad_overlay_menu((x360_gamepad_state_t *)gamepad, &snap.state);
+        }
+        if (packet && memcmp(&before, gamepad, sizeof before) != 0) {
+            static uint32_t menu_packet = 1u;
+            *packet = menu_packet++;
+            if (menu_packet == 0u) menu_packet = 1u;
+        }
+    }
     return result;
 }
 
@@ -936,6 +960,7 @@ static void pad_unbind(void) {
     memset(&g_pad_report, 0, sizeof g_pad_report);
     g_pad_ps = false;
     g_guide_was_down = false;
+    g_guide_seen_up = false;
     g_guide_latched = false;
     g_guide_last_ms = 0u;
 }
@@ -1097,16 +1122,17 @@ static void pad_service(void) {
     /* Só conta uso quando o estado filtrado muda (imune a drift ou gatilho apoiado). */
     if (prev_pkt != 0u && g_pad.packet != prev_pkt)
         bt_pair_session_note_use(&g_session, 0, now_ms());
-    /* O painel visível é o do perfil do controle oficial (usuário 0), não o do jogador 2. */
+    /* O painel visível é o do perfil do controle oficial (usuário 0), não o do jogador 2.
+     * Um bit de Guide preso (clones no report 0x01) reabria o painel a cada segundo
+     * e a chamada do XAM no fio do USB chegou a travar o console. Só a borda, e só
+     * depois de um quadro com o bit solto. */
     const bool guide_down = g_pad_ps || g_pad2_ps;
-    const uint32_t now = (uint32_t)now_ms();
-    if (guide_down && g_xenon_press &&
-        (!g_guide_was_down || now - g_guide_last_ms >= 1000u)) {
-        if (!g_guide_was_down) {
-            g_guide_latched = !g_guide_latched;
-            xsdk_plugin_log("pad: guide press user=0 latched=%u", g_guide_latched ? 1u : 0u);
-        }
-        g_guide_last_ms = now;
+    if (!g_guide_seen_up) {
+        if (!guide_down) g_guide_seen_up = true;
+    } else if (guide_down && !g_guide_was_down && g_xenon_press) {
+        g_guide_latched = !g_guide_latched;
+        g_guide_last_ms = (uint32_t)now_ms();
+        xsdk_plugin_log("pad: guide press user=0 latched=%u", g_guide_latched ? 1u : 0u);
         g_xenon_press(0u);
     }
     g_guide_was_down = guide_down;
@@ -1125,6 +1151,8 @@ static void pad2_unbind(void) {
     x360_pad_inject_drop(&g_pad2);
     memset(&g_pad2_report, 0, sizeof g_pad2_report);
     g_pad2_ps = false;
+    g_guide_was_down = false;
+    g_guide_seen_up = false;
 }
 
 static bool pad2_bind(uint8_t player) {
@@ -1534,6 +1562,27 @@ static bool title_is_transient_boot(const char *name) {
     return false;
 }
 
+/* O painel fecha ao trocar de título. dash.xex é o menu que só lê o usuário 0. */
+static void refresh_menu_title(void) {
+    char name[48];
+    static char seen[48];
+    size_t i = 0;
+    copy_running_title(name, sizeof name);
+    if (name[0] != '\0') {
+        while (name[i] != '\0' && seen[i] == name[i]) i++;
+        if (name[i] != seen[i]) {
+            size_t n = 0;
+            while (name[n] != '\0' && n + 1u < sizeof seen) {
+                seen[n] = name[n];
+                n++;
+            }
+            seen[n] = '\0';
+            g_guide_latched = false;
+        }
+    }
+    g_on_dash = name_contains_ci(name, "dash.xex");
+}
+
 /* One silent bus reset once a non-boot title (Aurora, default.xex, dash.xex, BTManager.xex, etc.)
  * has been the running title stably. Returns true after that reset has returned. */
 static bool title_bus_reset(int ordinal_rc) {
@@ -1648,6 +1697,7 @@ void plugin_main(HANDLE module) {
         }
 
         if (!usb_bus_ready) usb_bus_ready = title_bus_reset(rc);
+        refresh_menu_title();
         publish_scan_list(stage);
         x360_usbd_log_changes();
         if (!usb_bus_ready) waiting_ticks = 0;

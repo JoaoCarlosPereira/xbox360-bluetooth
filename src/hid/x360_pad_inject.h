@@ -135,6 +135,10 @@ uint32_t x360_pad_inject_filter_read_state(const x360_pad_inject_t *p, bool cont
 void x360_pad_overlay_player1(x360_gamepad_state_t *slot, const x360_gamepad_state_t *ds4,
                               bool official_present);
 
+/* Painel e dashboard leem o controle do usuário 0. Soma o pareado sem
+ * trocar um analógico que o oficial já está segurando. O Guide não entra. */
+void x360_pad_overlay_menu(x360_gamepad_state_t *official, const x360_gamepad_state_t *paired);
+
 /*
  * Contexto do DS4 no XAM (hiddriver360 main.cpp:498-501 e 1204): XamUserBindDeviceCallback
  * recebe controllerId = 0xA7553952 + indice e context = 0x10000005 + indice. Um unico DS4

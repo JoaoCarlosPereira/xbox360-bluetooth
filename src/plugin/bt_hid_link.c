@@ -180,15 +180,8 @@ void bt_hid_link_tick(uint64_t now_ms) {
         if (!slot->reports_on || !slot->up) continue;
         if (slot->link.hid_intr.state != L2CAP_CH_OPEN) continue;
         if (slot->reports_on_ms == 0) slot->reports_on_ms = now_ms;
-        /* Se um DualSense conectou sem nome EIR conhecido, tenta feature 0x05 apos 500 ms. */
-        if (!slot->kind_confirmed && !slot->ds5_probed && slot->kind == BT_PAD_DS4 &&
-            now_ms - slot->reports_on_ms >= 500u &&
-            slot->link.hid_ctrl.state == L2CAP_CH_OPEN) {
-            uint8_t get_feat_ds5[2] = { 0x43u, 0x05u };
-            slot->ds5_probed = true;
-            bt_trace("hid: probing DualSense feature 0x05 handle=%04X", slot->link.acl_handle);
-            l2cap_hid_send(&slot->link, L2CAP_PSM_HID_CONTROL, get_feat_ds5, sizeof get_feat_ds5);
-        }
+        /* Feature 0x05 só no DualSense já identificado. Num clone (G25, Spark N5)
+         * esse GET_REPORT derruba o ACL no meio do pareamento. */
         if (slot->last_output_ms != 0 && now_ms - slot->last_output_ms < 1000u) continue;
         slot->last_output_ms = now_ms;
         send_output(slot);

@@ -99,6 +99,7 @@ typedef struct {
     bt_pair_state_t state;
     bool            pair_active;     /* publicado em bt_console_reply_t */
     bool            want_inquiry;
+    bool            inquiry_note;   /* já registrou "inquiry start deferred" nesta espera */
     uint64_t        pair_start_ms;
 
     /* Ultimo evento de DS4 publicado (reply do console). */
@@ -119,6 +120,7 @@ typedef struct {
     bool            has_target;
     uint16_t        acl_handle;
     bool            key_valid;
+    bool            auth_ok;         /* Auth Complete 0x00 no pareamento; a chave pode chegar depois */
     uint8_t         key[16];
     uint8_t         key_type;
     bool            established;     /* autenticado: queda vira DS4_DISCONNECT */

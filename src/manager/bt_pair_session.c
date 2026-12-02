@@ -148,6 +148,7 @@ static void clear_link(bt_pair_session_t *s) {
     s->established = false;
     s->encrypted = false;
     s->key_valid = false;
+    s->auth_ok = false;
     s->incoming = false;
     s->used_ms = 0;
     s->idle_drop = false;
@@ -357,9 +358,11 @@ static void maybe_start_inquiry(bt_pair_session_t *s) {
     if (s->ops.start_inquiry &&
         s->ops.start_inquiry(s->ops.ctx, BT_PAIR_INQUIRY_UNITS) == 0) {
         s->want_inquiry = false;
+        s->inquiry_note = false;
         note(s, "inquiry started", 0);
-    } else {
-        note(s, "inquiry start deferred", 0); /* tentado de novo no tick */
+    } else if (!s->inquiry_note) {
+        s->inquiry_note = true; /* o tick insiste; uma linha basta */
+        note(s, "inquiry start deferred", 0);
     }
 }
 
@@ -958,6 +961,13 @@ static void on_auth_complete(bt_pair_session_t *s, const uint8_t *p, uint64_t no
         link_failed(s, now_ms, status);
         return;
     }
+    /* CSR e clones avisam a chave depois do Auth Complete. Desligar aqui
+     * (reason 0x16) tira o controle do modo de pareamento e ele apaga. */
+    if (s->pair_active && !s->key_valid) {
+        s->auth_ok = true;
+        note(s, "auth waiting key", status);
+        return;
+    }
     establish_link(s, now_ms, true);
 }
 
@@ -1147,6 +1157,8 @@ void bt_pair_session_on_event(bt_pair_session_t *s, const uint8_t *evt, size_t l
             memcpy(s->key, p + 6, 16u);
             s->key_type = p[22];
             s->key_valid = true;
+            if (s->auth_ok && s->state == BT_PAIR_AUTH && !s->established)
+                establish_link(s, now_ms, true);
         }
         break;
     case HCI_EVT_AUTH_COMPLETE:

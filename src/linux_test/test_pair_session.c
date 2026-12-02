@@ -986,6 +986,29 @@ static void test_third_party_controllers_detection(void) {
     printf("[PASS] filtro BR/EDR + alvo escolhido sem filtro + PIN 0000 legado\n");
 }
 
+/* CSR avisa a link key depois do Auth Complete. Desligar nesse instante apaga o controle. */
+static void test_key_after_auth_keeps_link(void) {
+    rig_t r;
+    rig_init(&r, false);
+    r.m.official = false;
+    start_pairing(&r, 0);
+    select_ds4(&r, 1000);
+    uint8_t e[32];
+    feed(&r, e, evt_conn_complete(e, 0, 0x0021u, ADDR_A), 1100);
+    feed(&r, e, evt_addr_only(e, HCI_EVT_LINK_KEY_REQUEST, ADDR_A, 0), 1110);
+    feed(&r, e, evt_auth_complete(e, 0, 0x0021u), 1200);
+    assert(r.s.state == BT_PAIR_AUTH && r.s.auth_ok && !r.s.established);
+    assert(count_op(&r.m, HCI_OP_DISCONNECT) == 0);
+    assert(count_op(&r.m, HCI_OP_SET_CONN_ENCRYPT) == 0);
+    feed(&r, e, evt_link_key_notif(e, ADDR_A, KEY_A, 5u), 1300);
+    assert(r.s.established && r.s.state == BT_PAIR_CONNECTED);
+    assert(count_op(&r.m, HCI_OP_DISCONNECT) == 0);
+    assert(count_op(&r.m, HCI_OP_SET_CONN_ENCRYPT) == 1);
+    const bt_paired_device_t *d = bt_manager_find_paired(&r.ipc, ADDR_A);
+    assert(d && d->valid);
+    printf("[PASS] chave depois do Auth Complete nao derruba o pareamento\n");
+}
+
 int main(void) {
     test_par_05_reconnect_without_inquiry();
     test_link_key_reply_with_stored_key();
@@ -995,6 +1018,7 @@ int main(void) {
     test_ds4_candidate_filter();
     test_third_party_controllers_detection();
     test_par_02_pair_player1();
+    test_key_after_auth_keeps_link();
     test_par_01_pair_player2();
     test_pair_target_address();
     test_pair_connection_failure_rescans();
