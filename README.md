@@ -63,7 +63,25 @@
 
 ## Installation
 
-Download the 4 files from the [`xbox/`](xbox/) folder:
+### Option A: Auto-Installer (Recommended — FTP or USB)
+
+Run the zero-dependency Python 3 installer on **Windows, Linux, or macOS**:
+
+```bash
+python3 scripts/install.py
+```
+
+*(On Windows you can also double-click [`scripts/install.bat`](scripts/install.bat).)*
+
+The installer lets you choose:
+1. **FTP over network** — enter your Xbox 360 IP (Aurora / Freestyle / XeXMenu FTP), pick `Usb0` or `Hdd1`, and it uploads all files automatically.
+2. **Local USB / HDD drive** — plug your Xbox 360 USB drive into your PC and select it.
+
+It automatically downloads & verifies the latest release (if run standalone), backs up your existing `launch.ini`, and registers `bt360_proto.xex` in the first free DashLaunch `plugin1..plugin5` slot.
+
+### Option B: Manual Installation
+
+Download the 4 files from the [latest Release](https://github.com/JoaoCarlosPereira/xbox360-bluetooth/releases/latest) (or the [`xbox/`](xbox/) folder):
 
 | File | Size | Destination on Xbox 360 |
 | :--- | ---: | :--- |

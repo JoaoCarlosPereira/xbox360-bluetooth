@@ -47,6 +47,24 @@ O `bt360_proto.xex` sobe com o console e fica residente. O `BTManager.xex` é o 
 
 ## Instalação
 
+### Opção A: Auto-Instalador (Recomendado — FTP ou USB)
+
+Execute o instalador em Python 3 (sem dependências externas, funciona em **Windows, Linux e macOS**):
+
+```bash
+python3 scripts/install.py
+```
+
+*(No Windows você também pode dar duplo clique em [`scripts/install.bat`](scripts/install.bat).)*
+
+O instalador permite escolher entre:
+1. **FTP pela rede** — informe o IP do Xbox 360 (FTP da Aurora / Freestyle / XeXMenu) e escolha o volume (`Usb0` ou `Hdd1`).
+2. **Pendrive / HD USB no PC** — conecte o disco do Xbox no computador e selecione o caminho.
+
+Ele copia todos os arquivos automaticamente, faz backup do seu `launch.ini` existente (`launch.ini.bak-...`) e registra o `bt360_proto.xex` no primeiro slot livre (`plugin1..plugin5`) do DashLaunch.
+
+### Opção B: Instalação Manual
+
 1. No computador, se o seu adaptador usar chip **Realtek** (como UGREEN RTL8761BU, TP-Link UB500 ou genéricos `0BDA:8771`), copie os `.bin` correspondentes para `Usb:\bt_fw\` (ou para a raiz do disco USB). Para adaptadores **CSR8510**, **Barrot** ou **Actions**, pule este passo.
 2. Copie os dois `.xex` para `Usb:\Apps\BTManager\`. Crie a pasta se ela não existir.
 3. No `launch.ini` que o DashLaunch já lê, na seção `[Plugins]`, use um slot livre:
