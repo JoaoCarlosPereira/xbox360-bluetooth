@@ -28,6 +28,8 @@ extern "C" {
 #define HCI_LE_ADDR_RANDOM              0x01u
 
 /* GAP Appearance & Service UUIDs for HID Gamepad discovery */
+#define BLE_APPEARANCE_HID_GENERIC      0x03C0u
+#define BLE_APPEARANCE_JOYSTICK         0x03C3u
 #define BLE_APPEARANCE_GAMEPAD          0x03C4u
 #define BLE_UUID_HID_SERVICE            0x1812u
 

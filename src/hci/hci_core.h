@@ -20,6 +20,7 @@ extern "C" {
 #define HCI_OP_REJECT_CONN_REQ          0x040Au
 #define HCI_OP_LINK_KEY_REQ_REPLY       0x040Bu
 #define HCI_OP_LINK_KEY_REQ_NEG_REPLY   0x040Cu
+#define HCI_OP_PIN_CODE_REQ_REPLY       0x040Du
 #define HCI_OP_AUTH_REQUESTED           0x0411u
 #define HCI_OP_SET_CONN_ENCRYPT         0x0413u
 #define HCI_OP_IO_CAP_REQ_REPLY         0x042Bu
@@ -45,6 +46,7 @@ extern "C" {
 #define HCI_EVT_COMMAND_COMPLETE        0x0Eu
 #define HCI_EVT_COMMAND_STATUS          0x0Fu
 #define HCI_EVT_HARDWARE_ERROR          0x10u
+#define HCI_EVT_PIN_CODE_REQUEST        0x16u
 #define HCI_EVT_LINK_KEY_REQUEST        0x17u
 #define HCI_EVT_LINK_KEY_NOTIFICATION   0x18u
 #define HCI_EVT_INQUIRY_RESULT_RSSI     0x22u
@@ -63,6 +65,9 @@ extern "C" {
  */
 #define HCI_EVENT_MASK_CLASSIC_SSP_INIT \
     { 0xFFu, 0xFFu, 0xFBu, 0xFFu, 0x07u, 0xF8u, 0xB7u, 0x00u }
+/* BT 4.0+ Classic + SSP + EIR + LE Meta Event (bit 61 = 0x20 in byte 7). */
+#define HCI_EVENT_MASK_CLASSIC_SSP_LE_INIT \
+    { 0xFFu, 0xFFu, 0xFBu, 0xFFu, 0x07u, 0xF8u, 0xB7u, 0x20u }
 /* Minimal BT 1.2/2.0 Classic fallback if a controller rejects higher mask bytes. */
 #define HCI_EVENT_MASK_LEGACY_INIT \
     { 0xFFu, 0xFFu, 0xFBu, 0xFFu, 0x07u, 0x00u, 0x00u, 0x00u }

@@ -91,11 +91,15 @@ static void parse_ad_fields(const uint8_t *ad, size_t ad_len, hci_le_adv_item_t 
             item->name[copy_len] = '\0';
         } else if (ad_type == 0x19u && val_len >= 2u) {
             item->appearance = hci_get_le16(val);
-        } else if ((ad_type == 0x02u || ad_type == 0x03u) && val_len >= 2u) {
+        } else if ((ad_type == 0x02u || ad_type == 0x03u || ad_type == 0x14u) && val_len >= 2u) {
             for (size_t i = 0; i + 2u <= val_len; i += 2u) {
                 if (hci_get_le16(val + i) == BLE_UUID_HID_SERVICE) {
                     item->has_hid_service = true;
                 }
+            }
+        } else if (ad_type == 0x16u && val_len >= 2u) {
+            if (hci_get_le16(val) == BLE_UUID_HID_SERVICE) {
+                item->has_hid_service = true;
             }
         }
         pos += field_len;
@@ -154,6 +158,17 @@ static bool le_contains_ci(const char *hay, const char *needle) {
 bool hci_le_adv_is_gamepad(const hci_le_adv_item_t *item) {
     if (!item) return false;
     return item->appearance == BLE_APPEARANCE_GAMEPAD ||
+           item->appearance == BLE_APPEARANCE_JOYSTICK ||
+           item->appearance == BLE_APPEARANCE_HID_GENERIC ||
            item->has_hid_service ||
-           le_contains_ci(item->name, "xbox");
+           le_contains_ci(item->name, "xbox") ||
+           le_contains_ci(item->name, "thunderobot") ||
+           le_contains_ci(item->name, "gamepad") ||
+           le_contains_ci(item->name, "controller") ||
+           le_contains_ci(item->name, "joystick") ||
+           le_contains_ci(item->name, "spark") ||
+           le_contains_ci(item->name, "8bitdo") ||
+           le_contains_ci(item->name, "gamesir") ||
+           le_contains_ci(item->name, "flydigi") ||
+           le_contains_ci(item->name, "gulikit");
 }

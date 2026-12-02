@@ -14,6 +14,8 @@ extern "C" {
 
 /* ATT Opcodes */
 #define ATT_OP_ERROR_RSP            0x01u
+#define ATT_OP_EXCHANGE_MTU_REQ     0x02u
+#define ATT_OP_EXCHANGE_MTU_RSP     0x03u
 #define ATT_OP_FIND_INFO_REQ        0x04u
 #define ATT_OP_FIND_INFO_RSP        0x05u
 #define ATT_OP_READ_BY_TYPE_REQ     0x08u

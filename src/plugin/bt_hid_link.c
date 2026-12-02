@@ -74,27 +74,30 @@ static void on_hid(void *ctx, uint16_t psm, const uint8_t *data, size_t len) {
     x360_gamepad_state_t gp;
     int rc;
     if (!slot || psm != L2CAP_PSM_HID_INTERRUPT || !slot->report) return;
+    /* Auto-deteccao de protocolo HID BR/EDR (DualSense 0x31, DS4 0x11, Xbox 0x01 17/18B ou 0x02 3B). */
+    if (!slot->kind_confirmed && len >= 2u && data[0] == 0xA1u) {
+        if (data[1] == 0x31u) {
+            bt_trace("hid: detected DualSense (0x31) handle=%04X", slot->link.acl_handle);
+            slot->kind = BT_PAD_DUALSENSE;
+            slot->kind_confirmed = true;
+        } else if (data[1] == 0x11u) {
+            slot->kind = BT_PAD_DS4;
+            slot->kind_confirmed = true;
+        } else if ((data[1] == 0x01u && (len == 17u || len == 18u)) ||
+                   (data[1] == 0x02u && len == 3u)) {
+            bt_trace("hid: detected Xbox BR/EDR (rep=%02X len=%u) handle=%04X",
+                     data[1], (unsigned)len, slot->link.acl_handle);
+            slot->kind = BT_PAD_XBOX_CLASSIC;
+            slot->kind_confirmed = true;
+        }
+    }
     if (slot->kind == BT_PAD_XBOX_CLASSIC) {
         gp = *slot->report;
         rc = xbox_bt_parse_hidp_report(data, len, &gp);
+    } else if (slot->kind == BT_PAD_DUALSENSE || (len >= 2u && data[1] == 0x31u)) {
+        rc = ds5_bt_parse_hidp_report(data, len, &gp);
     } else {
-        if (len >= 2u && data[0] == 0xA1u) {
-            if (data[1] == 0x31u) {
-                if (slot->kind != BT_PAD_DUALSENSE) {
-                    bt_trace("hid: detected DualSense (0x31) handle=%04X", slot->link.acl_handle);
-                }
-                slot->kind = BT_PAD_DUALSENSE;
-                slot->kind_confirmed = true;
-            } else if (data[1] == 0x11u) {
-                slot->kind = BT_PAD_DS4;
-                slot->kind_confirmed = true;
-            }
-        }
-        if (slot->kind == BT_PAD_DUALSENSE || (len >= 2u && data[1] == 0x31u)) {
-            rc = ds5_bt_parse_hidp_report(data, len, &gp);
-        } else {
-            rc = ds4_bt_parse_hidp_report(data, len, &gp);
-        }
+        rc = ds4_bt_parse_hidp_report(data, len, &gp);
     }
     if (rc != 0) return;
     *slot->report = gp;
@@ -112,7 +115,7 @@ static int send_sealed_output(hid_slot_t *slot, uint8_t *frame) {
 static void send_output(hid_slot_t *slot) {
     uint8_t led[DS4_BT_OUTPUT_REPORT_LEN];
     int rc;
-    if (slot->is_ble || slot->kind == BT_PAD_XBOX_CLASSIC) return;
+    if (slot->is_ble || slot->kind == BT_PAD_XBOX_CLASSIC || !slot->kind_confirmed) return;
     if (slot->link.hid_intr.state != L2CAP_CH_OPEN) return;
     if (slot->kind == BT_PAD_DUALSENSE) {
         if (ds5_bt_build_output_report(led, sizeof led, slot->output_seq++,

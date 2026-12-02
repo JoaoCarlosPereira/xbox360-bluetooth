@@ -13,6 +13,7 @@ typedef struct {
     uint16_t opcode[64];
     uint8_t  params0[64];
     uint8_t  params5[64];
+    uint8_t  params7[64];
     int      n;
     int      fail_next;
     int      intr_submits;
@@ -30,6 +31,7 @@ static int hal_control(void *ctx, uint8_t type, uint8_t req, uint16_t value, uin
     m->opcode[m->n] = hci_get_le16(data);
     m->params0[m->n] = length > HCI_CMD_HDR_SIZE ? data[HCI_CMD_HDR_SIZE] : 0;
     m->params5[m->n] = length > HCI_CMD_HDR_SIZE + 5u ? data[HCI_CMD_HDR_SIZE + 5u] : 0;
+    m->params7[m->n] = length > HCI_CMD_HDR_SIZE + 7u ? data[HCI_CMD_HDR_SIZE + 7u] : 0;
     m->n++;
     return 0;
 }
@@ -334,6 +336,94 @@ static void test_inquiry_fallbacks_for_cheap_dongles(void) {
     printf("[PASS] fallbacks de Set_Event_Mask e Write_Inquiry_Mode para clones baratos\n");
 }
 
+static void test_ble_scan_rsp_and_eviction(void) {
+    bt_usb_transport_t tr; mock_hal_t m;
+    setup(&tr, &m);
+    init_ready(&tr, &m);
+
+    /* BT 5.0 dongle: start_inquiry deve preservar LE Meta Event (byte 7 = 0x20). */
+    assert(bt_usb_transport_start_inquiry(&tr, 4) == 0);
+    assert(m.n == 1 && m.opcode[0] == HCI_OP_SET_EVENT_MASK && m.params7[0] == 0x20u);
+
+    /* ADV_IND com UUID 0x1812 (sem nome) + SCAN_RSP separado com "Thunderobot G50S". */
+    const uint8_t ad1[] = { 3, 0x03, 0x12, 0x18 };
+    uint8_t evt1[4 + 9 + sizeof(ad1) + 1];
+    evt1[0] = 0x3Eu; evt1[1] = (uint8_t)(sizeof(evt1) - 2u); evt1[2] = 0x02u; evt1[3] = 1u;
+    evt1[4] = 0x00u; evt1[5] = 0x00u;
+    evt1[6] = 0xA1; evt1[7] = 0xB2; evt1[8] = 0xC3; evt1[9] = 0xD4; evt1[10] = 0xE5; evt1[11] = 0xF6;
+    evt1[12] = (uint8_t)sizeof(ad1);
+    memcpy(evt1 + 13, ad1, sizeof(ad1));
+    evt1[13 + sizeof(ad1)] = (uint8_t)(int8_t)-50;
+    deliver(&tr, evt1, sizeof(evt1));
+    assert(tr.scan_count == 1 && tr.scan_results[0].is_ble);
+
+    const uint8_t ad2[] = {
+        17, 0x09, 'T','h','u','n','d','e','r','o','b','o','t',' ','G','5','0','S'
+    };
+    uint8_t evt2[4 + 9 + sizeof(ad2) + 1];
+    evt2[0] = 0x3Eu; evt2[1] = (uint8_t)(sizeof(evt2) - 2u); evt2[2] = 0x02u; evt2[3] = 1u;
+    evt2[4] = 0x04u; evt2[5] = 0x00u; /* SCAN_RSP */
+    memcpy(evt2 + 6, evt1 + 6, 6u);
+    evt2[12] = (uint8_t)sizeof(ad2);
+    memcpy(evt2 + 13, ad2, sizeof(ad2));
+    evt2[13 + sizeof(ad2)] = (uint8_t)(int8_t)-48;
+    deliver(&tr, evt2, sizeof(evt2));
+    assert(tr.scan_count == 1);
+    assert(strcmp(tr.scan_results[0].name, "Thunderobot G50S") == 0);
+
+    /* Preenche os 16 slots com TVs/celulares e garante que um controle novo substitui um deles. */
+    tr.scan_count = 0;
+    for (uint8_t i = 0; i < BT_MAX_DISCOVERED_DEVICES; i++) {
+        uint8_t tv[17] = {
+            HCI_EVT_INQUIRY_RESULT_RSSI, 15, 1,
+            i, 0x10, 0x20, 0x30, 0x40, 0x50,
+            1, 0, 0x04, 0x04, 0x24, 0x00, 0x00, 0xC0 /* Audio/Video */
+        };
+        deliver(&tr, tv, sizeof(tv));
+    }
+    assert(tr.scan_count == BT_MAX_DISCOVERED_DEVICES);
+    uint8_t pad[17] = {
+        HCI_EVT_INQUIRY_RESULT_RSSI, 15, 1,
+        0x77, 0x66, 0x55, 0x44, 0x33, 0x22,
+        1, 0, 0x88, 0x25, 0x00, 0x00, 0x00, 0xC0 /* Peripheral Gamepad+Pointing (Spark N5) */
+    };
+    deliver(&tr, pad, sizeof(pad));
+    assert(tr.scan_count == BT_MAX_DISCOVERED_DEVICES);
+    bool found_pad = false;
+    for (size_t i = 0; i < tr.scan_count; i++) {
+        if (tr.scan_results[i].bd_addr[0] == 0x77u) found_pad = true;
+    }
+    assert(found_pad);
+
+    /* Qualquer BLE conectavel com nome arbitrario (ex: "Machenike G5 Pro") entra no scan; beacon anonimo nao. */
+    tr.scan_count = 0;
+    const uint8_t ad_anon[] = { 2, 0x01, 0x06 }; /* Flags only, sem nome e sem HID */
+    uint8_t evt_anon[4 + 9 + sizeof(ad_anon) + 1];
+    evt_anon[0] = 0x3Eu; evt_anon[1] = (uint8_t)(sizeof(evt_anon) - 2u); evt_anon[2] = 0x02u; evt_anon[3] = 1u;
+    evt_anon[4] = 0x00u; evt_anon[5] = 0x01u;
+    evt_anon[6] = 0x01; evt_anon[7] = 0x02; evt_anon[8] = 0x03; evt_anon[9] = 0x04; evt_anon[10] = 0x05; evt_anon[11] = 0x06;
+    evt_anon[12] = (uint8_t)sizeof(ad_anon);
+    memcpy(evt_anon + 13, ad_anon, sizeof(ad_anon));
+    evt_anon[13 + sizeof(ad_anon)] = (uint8_t)(int8_t)-70;
+    deliver(&tr, evt_anon, sizeof(evt_anon));
+    assert(tr.scan_count == 0);
+
+    const uint8_t ad_any[] = {
+        17, 0x09, 'M','a','c','h','e','n','i','k','e',' ','G','5',' ','P','r','o'
+    };
+    uint8_t evt_any[4 + 9 + sizeof(ad_any) + 1];
+    evt_any[0] = 0x3Eu; evt_any[1] = (uint8_t)(sizeof(evt_any) - 2u); evt_any[2] = 0x02u; evt_any[3] = 1u;
+    evt_any[4] = 0x00u; evt_any[5] = 0x00u;
+    evt_any[6] = 0x91; evt_any[7] = 0x92; evt_any[8] = 0x93; evt_any[9] = 0x94; evt_any[10] = 0x95; evt_any[11] = 0x96;
+    evt_any[12] = (uint8_t)sizeof(ad_any);
+    memcpy(evt_any + 13, ad_any, sizeof(ad_any));
+    evt_any[13 + sizeof(ad_any)] = (uint8_t)(int8_t)-45;
+    deliver(&tr, evt_any, sizeof(evt_any));
+    assert(tr.scan_count == 1 && tr.scan_results[0].is_ble);
+    assert(strcmp(tr.scan_results[0].name, "Machenike G5 Pro") == 0);
+    printf("[PASS] LE Meta preservado no inquiry + SCAN_RSP + qualquer BLE com nome + prioridade de gamepads\n");
+}
+
 int main(void) {
     test_command_queue_serializes();
     test_queue_limits_and_hal_failure();
@@ -345,5 +435,6 @@ int main(void) {
     test_active_transport();
     test_init_reset_retry_and_exhaust();
     test_inquiry_fallbacks_for_cheap_dongles();
+    test_ble_scan_rsp_and_eviction();
     return 0;
 }

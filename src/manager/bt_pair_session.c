@@ -85,19 +85,44 @@ static uint32_t phrase_for_player(uint8_t player) {
     return BT_PHRASE_NONE;
 }
 
-static bool contains(const char *text, const char *needle) {
+static char to_lower_ascii(char c) {
+    return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
+}
+
+static bool str_eq(const char *a, const char *b) {
+    if (!a || !b) return false;
+    while (*a && *b && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+static bool contains_ci(const char *text, const char *needle) {
+    if (!text || !needle) return false;
     for (size_t i = 0; text[i]; i++) {
         size_t j = 0;
-        while (needle[j] && text[i + j] == needle[j]) j++;
+        while (needle[j] && text[i + j] &&
+               to_lower_ascii(text[i + j]) == needle[j]) j++;
         if (!needle[j]) return true;
     }
     return false;
 }
 
+/* Major = Peripheral (0x0500), Minor bits 5..2 = Joystick (0x04) ou Gamepad (0x08).
+ * Ignora bits 7..6 (Keyboard/Pointing-Touchpad), comuns em clones PS4 e multi-modo. */
+static bool cod_is_gamepad(uint32_t cod) {
+    if ((cod & 0x1F00u) != 0x0500u) return false;
+    const uint32_t sub = cod & 0x003Cu;
+    return sub == 0x0008u || sub == 0x0004u;
+}
+
 bool bt_pair_is_ds4_candidate(const hci_inquiry_item_t *item) {
     if (!item) return false;
-    return (item->class_of_device & DS4_COD_MASK) == DS4_COD_GAMEPAD ||
-           contains(item->name, "Wireless Controller") ||
+    return cod_is_gamepad(item->class_of_device) ||
+           contains_ci(item->name, "wireless controller") ||
+           contains_ci(item->name, "thunderobot") ||
+           contains_ci(item->name, "gamepad") ||
+           contains_ci(item->name, "controller") ||
+           contains_ci(item->name, "joystick") ||
+           contains_ci(item->name, "spark") ||
            ds5_bt_name_matches(item->name) ||
            xbox_bt_name_matches(item->name);
 }
@@ -391,6 +416,8 @@ static void select_candidate(bt_pair_session_t *s, const hci_inquiry_item_t *ite
     s->has_peer = true;
     s->peer_is_ble = item->is_ble;
     s->peer_addr_type = item->ble_addr_type;
+    memcpy(s->peer_name, item->name, sizeof(s->peer_name));
+    s->peer_name[sizeof(s->peer_name) - 1u] = '\0';
     if (item->is_ble) s->peer_kind = (uint8_t)BT_PAD_XBOX_BLE;
     else if (ds5_bt_name_matches(item->name)) s->peer_kind = (uint8_t)BT_PAD_DUALSENSE;
     else if (xbox_bt_name_matches(item->name)) s->peer_kind = (uint8_t)BT_PAD_XBOX_CLASSIC;
@@ -407,9 +434,23 @@ static void select_candidate(bt_pair_session_t *s, const hci_inquiry_item_t *ite
 void bt_pair_session_connect_known(bt_pair_session_t *s, const hci_inquiry_item_t *item,
                                    uint64_t now_ms) {
     if (!s || !item || !s->adapter_ready) return;
-    if (bt_pair_session_stored_addr(s)) {
-        bt_pair_session_on_command(s, BT_IPC_CMD_PAIR_AND_CONNECT, item->bd_addr, now_ms);
-        return;
+    const uint8_t *stored = bt_pair_session_stored_addr(s);
+    if (stored) {
+        const bt_phase1_context_t ctx = {
+            .event = BT_PHASE1_EV_PAIR_ATTEMPT,
+            .ds4_paired = true,
+            .candidate_bd_addr = item->bd_addr,
+            .stored_bd_addr = stored,
+            .paired_count = (uint32_t)stored_count(s),
+        };
+        const bt_phase1_decision_t d = bt_phase1_decide(&ctx);
+        const bool extra = d.accept_pair && !addr_eq(item->bd_addr, stored) &&
+                           s->state == BT_PAIR_IDLE && !s->pair_active;
+        if (!extra) {
+            bt_pair_session_on_command(s, BT_IPC_CMD_PAIR_AND_CONNECT, item->bd_addr, now_ms);
+            return;
+        }
+        s->user_held = false;
     }
     if (s->pair_active) return;
     s->pair_active = true;
@@ -426,8 +467,11 @@ static void on_inquiry(bt_pair_session_t *s, const uint8_t *evt, size_t len) {
     hci_inquiry_item_t items[8];
     int n = hci_decode_inquiry_event(evt, len, items, 8);
     for (int i = 0; i < n; i++) {
-        if (!bt_pair_is_ds4_candidate(&items[i])) continue;
-        if (s->has_target && !addr_eq(items[i].bd_addr, s->target)) continue;
+        if (s->has_target) {
+            if (!addr_eq(items[i].bd_addr, s->target)) continue;
+        } else if (!bt_pair_is_ds4_candidate(&items[i])) {
+            continue;
+        }
         select_candidate(s, &items[i]);
         return;
     }
@@ -462,8 +506,12 @@ static bool finish_pairing(bt_pair_session_t *s) {
     }
     const char *pad_name = "DualShock 4";
     if (s->peer_kind == (uint8_t)BT_PAD_DUALSENSE) pad_name = "DualSense";
-    else if (s->peer_kind == (uint8_t)BT_PAD_XBOX_CLASSIC ||
-             s->peer_kind == (uint8_t)BT_PAD_XBOX_BLE) pad_name = "Xbox Wireless Controller";
+    else if (s->peer_name[0] != '\0' && !str_eq(s->peer_name, "Wireless Controller")) {
+        pad_name = s->peer_name;
+    } else if (s->peer_kind == (uint8_t)BT_PAD_XBOX_CLASSIC ||
+               s->peer_kind == (uint8_t)BT_PAD_XBOX_BLE) {
+        pad_name = "Xbox Wireless Controller";
+    }
     const int idx = bt_manager_store_single_ds4(s->ipc, s->peer, s->key, s->key_type,
                                                 player, pad_name);
     if (idx < 0) {
@@ -585,6 +633,7 @@ void bt_pair_session_on_command(bt_pair_session_t *s, uint32_t command,
         if (s->pair_active) return;
         /* O rádio é um ACL. Com o DS4 ligado a busca não sai; solta e procura. */
         s->user_held = true;
+        s->retry_armed = false;
         if (links_down(s)) {
             if (s->ops.start_inquiry)
                 s->ops.start_inquiry(s->ops.ctx, BT_PAIR_INQUIRY_UNITS);
@@ -618,6 +667,9 @@ void bt_pair_session_on_command(bt_pair_session_t *s, uint32_t command,
     if (command == BT_IPC_CMD_FORGET_PAIRED && addr) {
         const bool ours = s->has_peer && addr_eq(addr, s->peer);
         const bool second = s->second.active && addr_eq(addr, s->second.peer);
+        memcpy(s->reaccept, addr, 6u);
+        s->reaccept_on = true;
+        s->reaccept_until_ms = now_ms + BT_PAIR_REACCEPT_MS;
         bt_manager_forget_paired(s->ipc, addr);
         if (s->ops.persist) s->ops.persist(s->ops.ctx, s->ipc);
         if (second) {
@@ -720,13 +772,16 @@ static void on_command_complete(bt_pair_session_t *s, const uint8_t *evt, size_t
 static void on_connection_request(bt_pair_session_t *s, const uint8_t *p, uint64_t now_ms) {
     const uint8_t *addr = p;
     const uint32_t cod = (uint32_t)p[6] | ((uint32_t)p[7] << 8) | ((uint32_t)p[8] << 16);
-    const bool ds4_like = (cod & DS4_COD_MASK) == DS4_COD_GAMEPAD;
+    const bool ds4_like = cod_is_gamepad(cod);
     const uint8_t *stored = bt_pair_session_stored_addr(s);
     uint8_t reply[7];
     memcpy(reply, addr, 6u);
 
     const bool known = bt_manager_find_paired(s->ipc, addr) != NULL;
     const bool primary_this = s->has_peer && addr_eq(addr, s->peer);
+    const bool reaccept = !known && ds4_like && s->reaccept_on &&
+                          now_ms <= s->reaccept_until_ms &&
+                          addr_eq(addr, s->reaccept) && stored_count(s) < 4;
     bool accept = false;
     /* O gravado que estamos chamando também pode ligar sozinho. Recusar isso
      * publica "já existe um DualShock 4" e o controle desiste. */
@@ -735,8 +790,8 @@ static void on_connection_request(bt_pair_session_t *s, const uint8_t *p, uint64
         accept = true;
     } else if (stored && addr_eq(addr, stored) && s->state == BT_PAIR_IDLE) {
         accept = true;
-    } else if (s->pair_active && s->state == BT_PAIR_SCANNING && ds4_like &&
-               (!s->has_target || addr_eq(addr, s->target)) &&
+    } else if (s->pair_active && s->state == BT_PAIR_SCANNING &&
+               ((s->has_target && addr_eq(addr, s->target)) || (!s->has_target && ds4_like)) &&
                stored_count(s) < 4) {
         accept = true;
         if (s->ops.stop_inquiry) s->ops.stop_inquiry(s->ops.ctx);
@@ -746,6 +801,11 @@ static void on_connection_request(bt_pair_session_t *s, const uint8_t *p, uint64
         idle_forget(s, addr);
         accept_second(s, addr);
         return;
+    } else if (reaccept) {
+        accept = true;
+        s->reaccept_on = false;
+        s->pair_active = true;
+        s->pair_start_ms = now_ms;
     } else if (!known && stored && ds4_like) {
         second_ds4_notice(s, addr, now_ms);
     }
@@ -923,8 +983,11 @@ static void on_le_meta(bt_pair_session_t *s, const uint8_t *evt, size_t len, uin
         hci_le_adv_item_t advs[8];
         int n = hci_le_decode_adv_reports(evt, len, advs, 8);
         for (int i = 0; i < n; i++) {
-            if (!hci_le_adv_is_gamepad(&advs[i])) continue;
-            if (s->has_target && !addr_eq(advs[i].bd_addr, s->target)) continue;
+            if (s->has_target) {
+                if (!addr_eq(advs[i].bd_addr, s->target)) continue;
+            } else if (!hci_le_adv_is_gamepad(&advs[i])) {
+                continue;
+            }
             hci_inquiry_item_t item;
             memset(&item, 0, sizeof(item));
             memcpy(item.bd_addr, advs[i].bd_addr, 6u);
@@ -1048,6 +1111,16 @@ void bt_pair_session_on_event(bt_pair_session_t *s, const uint8_t *evt, size_t l
     case HCI_EVT_CONNECTION_COMPLETE:
         if (plen >= 11u) on_connection_complete(s, p, now_ms);
         break;
+    case HCI_EVT_PIN_CODE_REQUEST:
+        if (plen >= 6u && pairing_with(s, p)) {
+            uint8_t rep[23];
+            memset(rep, 0, sizeof rep);
+            memcpy(rep, p, 6u);
+            rep[6] = 4u;
+            rep[7] = '0'; rep[8] = '0'; rep[9] = '0'; rep[10] = '0';
+            send_cmd(s, HCI_OP_PIN_CODE_REQ_REPLY, rep, sizeof rep);
+        }
+        break;
     case HCI_EVT_LINK_KEY_REQUEST:
         if (plen >= 6u) on_link_key_request(s, p);
         break;
@@ -1110,8 +1183,8 @@ void bt_pair_session_tick(bt_pair_session_t *s, uint64_t now_ms) {
         maybe_start_inquiry(s);
     }
 
-    if (s->retry_armed && !s->pair_active && s->state == BT_PAIR_IDLE &&
-        now_ms >= s->retry_at_ms) {
+    if (s->retry_armed && !s->pair_active && !s->user_held && !s->scan_hold &&
+        s->state == BT_PAIR_IDLE && now_ms >= s->retry_at_ms) {
         connect_stored(s);
     }
     if (s->second.retry_armed && now_ms >= s->second.retry_at_ms) page_second(s);

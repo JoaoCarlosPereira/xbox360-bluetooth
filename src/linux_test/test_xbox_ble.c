@@ -347,11 +347,53 @@ static void test_ble_ini_persistence(void) {
     printf("[PASS] BLE bond INI export/import (LTK, EDIV, RAND, addr_type, player)\n");
 }
 
+static void test_ble_third_party_adv_filter(void) {
+    hci_le_adv_item_t it;
+
+    memset(&it, 0, sizeof(it));
+    memcpy(it.name, "Thunderobot G50S", sizeof("Thunderobot G50S"));
+    assert(hci_le_adv_is_gamepad(&it));
+
+    memset(&it, 0, sizeof(it));
+    memcpy(it.name, "THUNDEROBOT G25", sizeof("THUNDEROBOT G25"));
+    assert(hci_le_adv_is_gamepad(&it));
+
+    memset(&it, 0, sizeof(it));
+    it.appearance = BLE_APPEARANCE_JOYSTICK;
+    assert(hci_le_adv_is_gamepad(&it));
+
+    memset(&it, 0, sizeof(it));
+    it.appearance = BLE_APPEARANCE_HID_GENERIC;
+    assert(hci_le_adv_is_gamepad(&it));
+
+    memset(&it, 0, sizeof(it));
+    memcpy(it.name, "Samsung Smart TV", sizeof("Samsung Smart TV"));
+    assert(!hci_le_adv_is_gamepad(&it));
+
+    /* MTU Exchange + fallback BLE generico 9 bytes */
+    hogp_env_t henv;
+    memset(&henv, 0, sizeof(henv));
+    ble_hogp_client_t hc;
+    ble_hogp_init(&hc, 0x0040u, mock_att_send, mock_on_gp, &henv);
+    uint8_t mtu_req[3] = { ATT_OP_EXCHANGE_MTU_REQ, 0x40, 0x00 };
+    ble_hogp_on_att_pdu(&hc, mtu_req, sizeof(mtu_req));
+    assert(henv.last_att[0] == ATT_OP_EXCHANGE_MTU_RSP);
+    uint8_t gen_ntf[3 + 9] = {
+        ATT_OP_HANDLE_VALUE_NTF, 0x12, 0x00,
+        0x80, 0x80, 0x80, 0x80, 0x28, 0x00, 0x00, 0x00, 0x00 /* Cross pressed */
+    };
+    ble_hogp_on_att_pdu(&hc, gen_ntf, sizeof(gen_ntf));
+    assert(henv.gp_count == 1 && (henv.last_gp.buttons & X360_BTN_A) != 0);
+
+    printf("[PASS] filtro BLE + MTU Exchange + fallback HID generico 9B\n");
+}
+
 int main(void) {
     test_xbox_hid_parser_and_rumble();
     test_hci_le_adv_and_conn();
     test_ble_smp_crypto_and_flow();
     test_ble_hogp_discovery_and_ntf();
     test_ble_ini_persistence();
+    test_ble_third_party_adv_filter();
     return 0;
 }

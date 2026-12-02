@@ -532,6 +532,23 @@ static void test_incoming_connection_requests(void) {
     printf("[PASS] conexoes recebidas: gravado aceita, segundo DS4 recusado com frase\n");
 }
 
+static void test_forgotten_controller_is_accepted_back(void) {
+    rig_t r;
+    rig_init(&r, true);
+    assert(bt_manager_store_single_ds4(&r.ipc, ADDR_B, KEY_A, 5u, 2u, "DS4") >= 0);
+    bt_pair_session_adapter_ready(&r.s, 0);
+    bt_pair_session_on_command(&r.s, BT_IPC_CMD_FORGET_PAIRED, ADDR_B, 1000);
+    assert(bt_manager_find_paired(&r.ipc, ADDR_B) == NULL);
+    assert(bt_manager_find_paired(&r.ipc, ADDR_A) != NULL);
+    uint8_t e[32];
+    feed(&r, e, evt_conn_request(e, ADDR_B, 0x002508u), 2000);
+    const cmd_rec_t *acc = last_op(&r.m, HCI_OP_ACCEPT_CONN_REQ);
+    assert(acc && memcmp(acc->params, ADDR_B, 6) == 0);
+    assert(r.m.nnotified == 0);
+    assert(r.s.pair_active);
+    printf("[PASS] controle esquecido volta sem a frase de ja pareado\n");
+}
+
 /* ---- ERR-03 ---------------------------------------------------------------------- */
 
 static void test_err_03_disconnect_mid_session(void) {
@@ -911,6 +928,50 @@ static void test_both_ds4_turning_on_while_paging_b(void) {
     printf("[PASS] os dois DS4 ligando juntos durante pagina de B sobem sem derrubar um ao outro\n");
 }
 
+static void test_third_party_controllers_detection(void) {
+    hci_inquiry_item_t it;
+
+    /* QRD Spark N5: Peripheral + Gamepad + Pointing/Touchpad (0x002588) ou Joystick (0x002504) */
+    memset(&it, 0, sizeof(it));
+    it.class_of_device = 0x002588u;
+    assert(bt_pair_is_ds4_candidate(&it));
+    it.class_of_device = 0x002504u;
+    assert(bt_pair_is_ds4_candidate(&it));
+
+    /* Thunderobot G50S e G25 por nome (mesmo com CoD generico) */
+    memset(&it, 0, sizeof(it));
+    memcpy(it.name, "Thunderobot G50S", sizeof("Thunderobot G50S"));
+    assert(bt_pair_is_ds4_candidate(&it));
+    memset(&it, 0, sizeof(it));
+    memcpy(it.name, "THUNDEROBOT G25", sizeof("THUNDEROBOT G25"));
+    assert(bt_pair_is_ds4_candidate(&it));
+
+    /* Rejeita teclado puro (0x002540), mouse puro (0x002580) e fone (0x240404) */
+    memset(&it, 0, sizeof(it));
+    it.class_of_device = 0x002540u;
+    assert(!bt_pair_is_ds4_candidate(&it));
+    it.class_of_device = 0x002580u;
+    assert(!bt_pair_is_ds4_candidate(&it));
+    it.class_of_device = 0x240404u;
+    assert(!bt_pair_is_ds4_candidate(&it));
+
+    /* Alvo explicitamente escolhido conecta mesmo com CoD desconhecido e responde PIN 0000. */
+    rig_t r;
+    uint8_t e[32];
+    rig_init(&r, false);
+    bt_pair_session_adapter_ready(&r.s, 0);
+    bt_pair_session_on_command(&r.s, BT_IPC_CMD_PAIR_AND_CONNECT, ADDR_B, 100);
+    assert(r.s.state == BT_PAIR_SCANNING && r.s.has_target);
+    feed(&r, e, evt_inquiry(e, ADDR_B, 0x000000u), 120);
+    assert(r.s.state == BT_PAIR_CONNECTING);
+    feed(&r, e, evt_conn_complete(e, 0, 0x0001u, ADDR_B), 140);
+    assert(r.s.state == BT_PAIR_AUTH);
+    feed(&r, e, evt_addr_only(e, HCI_EVT_PIN_CODE_REQUEST, ADDR_B, 0), 150);
+    assert(count_op(&r.m, HCI_OP_PIN_CODE_REQ_REPLY) == 1);
+
+    printf("[PASS] filtro BR/EDR + alvo escolhido sem filtro + PIN 0000 legado\n");
+}
+
 int main(void) {
     test_par_05_reconnect_without_inquiry();
     test_link_key_reply_with_stored_key();
@@ -918,6 +979,7 @@ int main(void) {
     test_reconnect_wait_not_blocking_on_mailbox();
     test_inquiry_only_after_pair_command();
     test_ds4_candidate_filter();
+    test_third_party_controllers_detection();
     test_par_02_pair_player1();
     test_par_01_pair_player2();
     test_pair_target_address();
@@ -927,6 +989,7 @@ int main(void) {
     test_par_03_second_ds4();
     test_same_address_is_not_second_ds4();
     test_incoming_connection_requests();
+    test_forgotten_controller_is_accepted_back();
     test_page_timeout_releases_handle();
     test_two_stored_stay_connected();
     test_page_timeout_tries_the_other_stored();

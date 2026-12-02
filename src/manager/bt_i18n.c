@@ -107,6 +107,7 @@ static const char *const k_phrases[BT_LANG_COUNT][13] = {
     },
 };
 
+#ifndef BT_I18N_PLUGIN_ONLY
 static const char *const k_strings[BT_LANG_COUNT][BT_STR_COUNT] = {
     [BT_LANG_PT] = {
         [BT_STR_HEADER_SUBTITLE]        = "XBOX 360  ·  ACESSÓRIOS",
@@ -793,6 +794,7 @@ static const char *const k_strings[BT_LANG_COUNT][BT_STR_COUNT] = {
         [BT_STR_STATUS_XENIA_PREVIEW]   = "Anteprima Xenia. Bluetooth non disponibile.",
     },
 };
+#endif
 
 static bool ci_contains(const char *haystack, const char *needle)
 {
@@ -892,10 +894,27 @@ bool bt_i18n_from_locale_str(const char *str, bt_lang_t *out)
 
 const char *bt_i18n_str(bt_str_id_t id)
 {
+#ifdef BT_I18N_PLUGIN_ONLY
+    /* O plugin só publica este aviso. O restante da tabela é da tela do BTManager. */
+    if (id == BT_STR_STATUS_LIMIT_2_ACTIVE) {
+        static const char *const k_limit[BT_LANG_COUNT] = {
+            [BT_LANG_PT] = "Limite de 2 controles BT ativos. Desconecte um primeiro.",
+            [BT_LANG_EN] = "Limit of 2 active BT controllers. Disconnect one first.",
+            [BT_LANG_ES] = "Límite de 2 mandos BT activos. Desconecta uno.",
+            [BT_LANG_FR] = "Limite de 2 manettes BT actives. Déconnectez-en une.",
+            [BT_LANG_DE] = "Limit von 2 BT-Controllern. Trenne erst einen.",
+            [BT_LANG_IT] = "Limite di 2 controller BT attivi. Disconnettine uno.",
+        };
+        return k_limit[g_lang];
+    }
+    (void)id;
+    return "";
+#else
     if ((unsigned)id >= (unsigned)BT_STR_COUNT)
         return "";
     const char *s = k_strings[g_lang][id];
     return s ? s : k_strings[BT_LANG_EN][id];
+#endif
 }
 
 const char *bt_i18n_phrase(uint32_t phrase_id)

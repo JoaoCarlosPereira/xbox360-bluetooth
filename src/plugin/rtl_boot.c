@@ -6,7 +6,7 @@
 #include "../hal/xbox360_usbd.h"
 #include <xsdk/kernel.h>
 
-#define FW_CAP  65536u
+#define FW_CAP  45056u /* rtl8761bu_fw.bin tem 44484; a imagem precisa terminar antes de 0x91480000 */
 #define CFG_CAP 1024u
 #define USB_FW_DIR_PREFIX  "\\Device\\Mass0\\bt_fw\\"
 #define USB_ROOT_PREFIX    "\\Device\\Mass0\\"

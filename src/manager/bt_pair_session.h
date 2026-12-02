@@ -34,6 +34,7 @@ extern "C" {
 #define BT_PAIR_LISTEN_MS          20000u
 /* Intervalo minimo entre avisos de "ja existe um DualShock 4" (PAR-03). */
 #define BT_PAIR_SECOND_DS4_MS      10000u
+#define BT_PAIR_REACCEPT_MS       180000u /* depois de Esquecer, aceita a volta desse endereço */
 /* Sem botão nem analógico, o link cai. O PS liga de novo. */
 #define BT_PAIR_IDLE_MS            (15ull * 60ull * 1000ull)
 
@@ -112,6 +113,7 @@ typedef struct {
     uint8_t         peer_kind;       /* bt_pad_kind_t */
     bool            peer_is_ble;
     uint8_t         peer_addr_type;
+    char            peer_name[32];
     bool            incoming;        /* conexao aceita (Accept) em vez de Create */
     uint8_t         target[6];       /* endereco pedido pelo comando; valido se has_target */
     bool            has_target;
@@ -127,6 +129,9 @@ typedef struct {
     uint16_t        orphan_handle;   /* handle de uma página que falhou e o rádio ainda segura */
     bool            user_held;       /* o jogador pediu desconectar; nao repagina sozinho */
     bool            scan_hold;       /* solta o ACL ligado e só então abre a busca */
+    bool            reaccept_on;     /* Esquecer acabou de tirar este endereço */
+    uint8_t         reaccept[6];
+    uint64_t        reaccept_until_ms;
     uint64_t        used_ms;         /* último uso real do primeiro DS4 */
     bool            idle_drop;       /* queda pedida por inatividade; não repagina */
     uint8_t         idle_addr[2][6]; /* endereços que o rádio não chama sozinho */

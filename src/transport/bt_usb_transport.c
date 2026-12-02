@@ -276,6 +276,11 @@ int bt_usb_transport_start_init(bt_usb_transport_t *tr) {
     return 0;
 }
 
+static bool item_is_peripheral(const hci_inquiry_item_t *it) {
+    if (!it) return false;
+    return (it->class_of_device & 0x1F00u) == 0x0500u;
+}
+
 static void record_inquiry_items(bt_usb_transport_t *tr,
                                  const hci_inquiry_item_t *items, int count) {
     for (int i = 0; i < count; i++) {
@@ -289,7 +294,13 @@ static void record_inquiry_items(bt_usb_transport_t *tr,
         }
         if (match >= 0) {
             hci_inquiry_item_t *dst = &tr->scan_results[match];
-            dst->class_of_device = src->class_of_device;
+            if (src->class_of_device != 0u) {
+                dst->class_of_device = src->class_of_device;
+            }
+            if (src->is_ble) {
+                dst->is_ble = true;
+                dst->ble_addr_type = src->ble_addr_type;
+            }
             if (src->has_rssi) {
                 dst->rssi = src->rssi;
                 dst->has_rssi = true;
@@ -299,6 +310,15 @@ static void record_inquiry_items(bt_usb_transport_t *tr,
             }
         } else if (tr->scan_count < BT_MAX_DISCOVERED_DEVICES) {
             tr->scan_results[tr->scan_count++] = *src;
+        } else if (item_is_peripheral(src)) {
+            /* Lista cheia (ex: TVs/celulares): substitui um nao-periferico para nao perder controles. */
+            for (size_t j = 0; j < tr->scan_count; j++) {
+                if (!item_is_peripheral(&tr->scan_results[j])) {
+                    tr->scan_results[j] = *src;
+                    tr->name_asked[j] = 0;
+                    break;
+                }
+            }
         }
     }
 }
@@ -371,18 +391,33 @@ static void handle_hci_event(bt_usb_transport_t *tr,
         hci_le_adv_item_t advs[8];
         int n = hci_le_decode_adv_reports(evt, evt_len, advs, 8);
         for (int i = 0; i < n; i++) {
-            if (!hci_le_adv_is_gamepad(&advs[i])) continue;
+            const bool is_pad = hci_le_adv_is_gamepad(&advs[i]);
+            const bool connectable_or_rsp = (advs[i].event_type == 0x00u ||
+                                             advs[i].event_type == 0x01u ||
+                                             advs[i].event_type == 0x04u);
+            const bool has_name = advs[i].name[0] != '\0';
+            int existing = -1;
+            for (size_t j = 0; j < tr->scan_count; j++) {
+                if (memcmp(tr->scan_results[j].bd_addr, advs[i].bd_addr, 6u) == 0) {
+                    existing = (int)j;
+                    break;
+                }
+            }
+            /* Ignora beacons anonimos/nao-conectaveis; mostra qualquer BLE conectavel com nome ou HID. */
+            if (!is_pad && (!connectable_or_rsp || !has_name)) {
+                continue;
+            }
             hci_inquiry_item_t it;
             memset(&it, 0, sizeof(it));
             memcpy(it.bd_addr, advs[i].bd_addr, 6u);
-            it.class_of_device = 0x002508u;
+            it.class_of_device = is_pad ? 0x002508u : 0x000000u;
             it.rssi = advs[i].rssi;
             it.has_rssi = true;
             it.is_ble = true;
             it.ble_addr_type = advs[i].addr_type;
-            if (advs[i].name[0] != '\0') {
+            if (has_name) {
                 memcpy(it.name, advs[i].name, sizeof(it.name));
-            } else {
+            } else if (is_pad && (existing < 0 || tr->scan_results[existing].name[0] == '\0')) {
                 memcpy(it.name, "Xbox Wireless Controller", sizeof("Xbox Wireless Controller"));
             }
             record_inquiry_items(tr, &it, 1);
@@ -455,7 +490,15 @@ static void handle_hci_event(bt_usb_transport_t *tr,
             send_hci_cmd(tr, HCI_OP_SET_EVENT_MASK, legacy_mask, sizeof(legacy_mask));
             return;
         }
-        uint8_t mode = 0x02u; /* Extended Inquiry Result */
+        /* Clones CSR8510 (0A12:0001 lmp=22BB / BT 4.0) aceitam EIR (mode=2) mas
+         * frequentemente nao entregam resultados; RSSI (mode=1) funciona de forma estavel. */
+        const bool csr_legacy_inq = (tr->dev.vid == 0x0A12u ||
+                                     (tr->has_local_ver && tr->local_ver.manufacturer == 0x000Au)) &&
+                                    tr->has_local_ver &&
+                                    (tr->local_ver.lmp_subversion == 0x22BBu ||
+                                     tr->local_ver.hci_version <= 0x06u);
+        uint8_t mode = csr_legacy_inq ? 0x01u : 0x02u;
+        if (csr_legacy_inq) tr->inq_mode_fallback_tried = 1u;
         send_hci_cmd(tr, HCI_OP_WRITE_INQUIRY_MODE, &mode, 1);
         return;
     }
@@ -553,9 +596,12 @@ int bt_usb_transport_start_inquiry(bt_usb_transport_t *tr, uint8_t duration_1280
     /* Interrupt IN ja esta armado desde o init (on_intr_in rearma); armar aqui,
      * de outra thread, poderia reenfileirar um TRB ainda pendente no HAL. */
 
-    /* BT 2.1+ Classic + SSP + EIR mask without reserved/LE bits (safe for cheap clones). */
-    static const uint8_t event_mask[8] = HCI_EVENT_MASK_CLASSIC_SSP_INIT;
-    const int rc = send_hci_cmd(tr, HCI_OP_SET_EVENT_MASK, event_mask, sizeof(event_mask));
+    /* Preserva LE Meta Event (bit 61) em dongles BT 4.0+ para nao cegar o BLE scan. */
+    static const uint8_t event_mask_classic[8] = HCI_EVENT_MASK_CLASSIC_SSP_INIT;
+    static const uint8_t event_mask_le[8] = HCI_EVENT_MASK_CLASSIC_SSP_LE_INIT;
+    const uint8_t *event_mask = (tr->has_local_ver && tr->local_ver.hci_version >= 0x06u)
+                                    ? event_mask_le : event_mask_classic;
+    const int rc = send_hci_cmd(tr, HCI_OP_SET_EVENT_MASK, event_mask, 8u);
     if (rc != 0) {
         tr->scan_active = false;
         tr->last_error = rc;

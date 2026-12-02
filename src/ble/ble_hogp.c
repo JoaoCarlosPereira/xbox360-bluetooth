@@ -117,14 +117,40 @@ int ble_hogp_start(ble_hogp_client_t *c) {
     return send_read_by_group(c, 0x0001u, 0xFFFFu, GATT_UUID_PRIMARY_SERVICE);
 }
 
+static int parse_generic_ble_report(const uint8_t *p, size_t len, x360_gamepad_state_t *out) {
+    /* Fallback para gamepads BLE genericos (8..14 bytes: LX, LY, RX, RY, Hat+Btns, L2, R2). */
+    if (!p || !out || len < 8u) return -1;
+    uint8_t fake_hidp[11];
+    fake_hidp[0] = 0xA1u;
+    fake_hidp[1] = 0x01u;
+    memset(fake_hidp + 2, 0, 9u);
+    size_t copy = len < 9u ? len : 9u;
+    memcpy(fake_hidp + 2, p, copy);
+    return ds4_bt_parse_hidp_mapped(fake_hidp, sizeof(fake_hidp), NULL, out, NULL);
+}
+
 void ble_hogp_on_att_pdu(ble_hogp_client_t *c, const uint8_t *pdu, size_t len) {
     if (!c || !pdu || len < 1u) return;
     const uint8_t op = pdu[0];
 
+    if (op == ATT_OP_EXCHANGE_MTU_REQ && len >= 3u) {
+        uint8_t rsp[3];
+        rsp[0] = ATT_OP_EXCHANGE_MTU_RSP;
+        hci_put_le16(rsp + 1, 64u);
+        if (c->send_att) c->send_att(c->cb_ctx, c->acl_handle, rsp, sizeof(rsp));
+        return;
+    }
+
     if (op == ATT_OP_HANDLE_VALUE_NTF && len >= 3u) {
         x360_gamepad_state_t gp;
-        if (xbox_bt_parse_ble_report(pdu + 3u, len - 3u, NULL, &gp, NULL) == 0) {
-            if (c->on_gamepad) c->on_gamepad(c->cb_ctx, &gp);
+        const uint8_t *payload = pdu + 3u;
+        const size_t plen = len - 3u;
+        int rc = xbox_bt_parse_ble_report(payload, plen, NULL, &gp, NULL);
+        if (rc != 0 && plen >= 8u && plen < 15u) {
+            rc = parse_generic_ble_report(payload, plen, &gp);
+        }
+        if (rc == 0 && c->on_gamepad) {
+            c->on_gamepad(c->cb_ctx, &gp);
         }
         return;
     }

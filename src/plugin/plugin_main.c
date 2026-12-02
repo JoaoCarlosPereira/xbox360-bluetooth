@@ -259,26 +259,34 @@ static int ble_start_enc_cb(void *ctx, uint16_t acl_handle,
     return len ? pair_send_cmd(NULL, HCI_OP_LE_START_ENCRYPTION, p, len) : -1;
 }
 
+static uint64_t now_ms(void);
+static bool     g_ble_events_armed;
+static bool     g_ble_phase_armed;
+static bool     g_ble_scan_on;
+static uint64_t g_ble_scan_until_ms;
+
 static void ble_set_scan(bool enable) {
     bt_usb_transport_t *tr = pair_transport();
     if (!tr || !tr->has_local_ver || tr->local_ver.hci_version < 0x06u) return;
+    if (!enable && !g_ble_scan_on) return;
     if (enable) {
         uint8_t sp[7];
         uint8_t slen = hci_le_params_set_scan(sp, true, 0x0060u, 0x0030u);
         (void)bt_usb_transport_send_command(tr, HCI_OP_LE_SET_SCAN_PARAMS, sp, slen);
     }
     uint8_t en[2];
-    uint8_t elen = hci_le_params_scan_enable(en, enable, true);
+    /* filter_duplicates=false garante que SCAN_RSP (nome real) chegue apos ADV_IND. */
+    uint8_t elen = hci_le_params_scan_enable(en, enable, false);
     (void)bt_usb_transport_send_command(tr, HCI_OP_LE_SET_SCAN_ENABLE, en, elen);
+    g_ble_scan_on = enable;
 }
 
 static void ble_ensure_events_enabled(void) {
-    static bool le_armed;
     bt_usb_transport_t *tr = pair_transport();
-    if (le_armed || !tr || !g_session.adapter_ready || g_session.setup_pending != 0u) return;
-    le_armed = true;
+    if (g_ble_events_armed || !tr || !g_session.adapter_ready || g_session.setup_pending != 0u) return;
+    g_ble_events_armed = true;
     if (!tr->has_local_ver || tr->local_ver.hci_version < 0x06u) return;
-    static const uint8_t mask_le[8] = { 0xFFu, 0xFFu, 0xFBu, 0xFFu, 0x07u, 0xF8u, 0xB7u, 0x20u };
+    static const uint8_t mask_le[8] = HCI_EVENT_MASK_CLASSIC_SSP_LE_INIT;
     uint8_t le_mask[8];
     uint8_t len = hci_le_params_set_event_mask(le_mask);
     (void)bt_usb_transport_send_command(tr, HCI_OP_SET_EVENT_MASK, mask_le, sizeof mask_le);
@@ -288,16 +296,25 @@ static void ble_ensure_events_enabled(void) {
 
 static int pair_start_inquiry(void *ctx, uint8_t units) {
     (void)ctx;
+    (void)units;
     bt_usb_transport_t *tr = pair_transport();
-    const int rc = tr ? bt_usb_transport_start_inquiry(tr, units) : -1;
-    if (rc == 0) ble_set_scan(true);
-    xsdk_plugin_log("scan: start rc=%d", rc);
+    /* Enquanto a fase BLE (8s) estiver rodando, adia novo Classic inquiry. */
+    if (g_ble_scan_until_ms != 0u && now_ms() < g_ble_scan_until_ms) return -1;
+    ble_set_scan(false);
+    g_ble_scan_until_ms = 0u;
+    g_ble_phase_armed = false;
+    /* Fase 1: 8 * 1,28s (~10,2s) de Classic Inquiry limpo (sem BLE disputando o radio). */
+    const int rc = tr ? bt_usb_transport_start_inquiry(tr, 8u) : -1;
+    if (rc == 0) g_ble_phase_armed = true;
+    xsdk_plugin_log("scan: start rc=%d (classic 10s -> ble 8s)", rc);
     return rc;
 }
 
 static int pair_stop_inquiry(void *ctx) {
     (void)ctx;
     bt_usb_transport_t *tr = pair_transport();
+    g_ble_phase_armed = false;
+    g_ble_scan_until_ms = 0u;
     ble_set_scan(false);
     return tr ? bt_usb_transport_stop_inquiry(tr) : -1;
 }
@@ -1248,7 +1265,16 @@ static void log_link_event(const uint8_t *evt, int n) {
         return; /* o endereco sai em scan: dev quando a lista cresce */
     }
     if (code == HCI_EVT_INQUIRY_COMPLETE) {
-        xsdk_plugin_log("scan: complete status=%u", n >= 3 ? evt[2] : 0u);
+        xsdk_plugin_log("scan: classic complete status=%u", n >= 3 ? evt[2] : 0u);
+        return;
+    }
+    if (code == HCI_EVT_COMMAND_COMPLETE) {
+        hci_cmd_complete_t cc;
+        if (hci_parse_command_complete(evt, (size_t)n, &cc) == 0 &&
+            (cc.opcode == HCI_OP_LE_SET_SCAN_PARAMS || cc.opcode == HCI_OP_LE_SET_SCAN_ENABLE) &&
+            cc.params_len >= 1u && cc.params[0] != 0x00u) {
+            xsdk_plugin_log("ble: cmd %04X err=%02X", cc.opcode, cc.params[0]);
+        }
         return;
     }
     if (code == HCI_EVT_COMMAND_STATUS) {
@@ -1329,6 +1355,10 @@ static void pair_session_service(uint32_t stage, uint32_t *ready_ms, bool *sessi
         pad_unbind(); /* adapter gone: the DS4 is gone; release only its context and slot */
         if (*session_up) {
             bt_pair_session_adapter_lost(&g_session);
+            g_ble_events_armed = false;
+            g_ble_phase_armed = false;
+            g_ble_scan_on = false;
+            g_ble_scan_until_ms = 0u;
             xsdk_plugin_log("pair: adapter lost, session reset");
             *session_up = false;
         }
@@ -1361,6 +1391,15 @@ static void pair_session_service(uint32_t stage, uint32_t *ready_ms, bool *sessi
     for (unsigned i = 0; i < BT_USB_EVT_FIFO_DEPTH; i++) {
         const int n = bt_usb_transport_pop_event(tr, g_event, sizeof g_event);
         if (n <= 0) break;
+        /* Fase 2: ao encerrar Classic Inquiry, inicia 8s de BLE Active Scan com o radio livre. */
+        if (g_event[0] == HCI_EVT_INQUIRY_COMPLETE && g_ble_phase_armed &&
+            tr->has_local_ver && tr->local_ver.hci_version >= 0x06u) {
+            g_ble_phase_armed = false;
+            tr->scan_active = true;
+            ble_set_scan(true);
+            g_ble_scan_until_ms = now + 8000u;
+            xsdk_plugin_log("scan: BLE phase start (8s)");
+        }
         /* Responde ao HCI antes de gravar no disco (evita atraso de ~100 ms no auth/encrypt). */
         bt_pair_session_on_event(&g_session, g_event, (size_t)n, now);
         log_link_event(g_event, n);
@@ -1379,6 +1418,14 @@ static void pair_session_service(uint32_t stage, uint32_t *ready_ms, bool *sessi
 static void end_scan_if_stuck(bt_usb_transport_t *tr, uint64_t now) {
     static uint64_t scan_since;
     static uint32_t seen_timeouts;
+    if (g_ble_scan_until_ms != 0u && now >= g_ble_scan_until_ms) {
+        g_ble_scan_until_ms = 0u;
+        ble_set_scan(false);
+        tr->scan_active = false;
+        scan_since = 0;
+        xsdk_plugin_log("scan: BLE phase done devices=%u", (unsigned)tr->scan_count);
+        return;
+    }
     if (!tr->scan_active) {
         scan_since = 0;
         seen_timeouts = tr->cmd_timeouts;
@@ -1390,6 +1437,9 @@ static void end_scan_if_stuck(bt_usb_transport_t *tr, uint64_t now) {
     seen_timeouts = tr->cmd_timeouts;
     if (!timed_out && !window_over) return;
     tr->scan_active = false;
+    g_ble_phase_armed = false;
+    g_ble_scan_until_ms = 0u;
+    ble_set_scan(false);
     x360_usbd_release_control();
     xsdk_plugin_log("scan: ended without result devices=%u %s",
                     (unsigned)tr->scan_count, timed_out ? "timeout" : "window");

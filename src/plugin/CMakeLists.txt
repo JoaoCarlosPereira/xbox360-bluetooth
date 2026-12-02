@@ -32,6 +32,7 @@ target_include_directories(bt360_proto PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/.."
 )
 
+target_compile_definitions(bt360_proto PRIVATE BT_I18N_PLUGIN_ONLY=1)
 target_compile_options(bt360_proto PRIVATE -Wall -Wextra -Werror -std=gnu17)
 
 xsdk_add_plugin(bt360_proto BASE 0x91440000)
