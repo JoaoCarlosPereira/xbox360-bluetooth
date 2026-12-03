@@ -636,7 +636,13 @@ typedef uint32_t (*xam_get_capabilities_ex_fn)(uint32_t unk, uint32_t user, uint
                                                x360_pad_caps_t *caps);
 /* XamInputSetState(user, flags, vibration): kernel.h; main.cpp:1307 declares it with extra arguments. */
 typedef uint32_t (*xam_set_state_fn)(uint32_t user, uint32_t flags, const INPUT_VIBRATION *vibration);
-typedef uint32_t (*xam_keystroke_fn)(uint32_t user, uint32_t flags, x360_keystroke_t *key);
+/* XamInputGetKeystroke(user, flags, key). r6..r8 seguem para o original sem interpretação. */
+typedef uint32_t (*xam_keystroke_fn)(uint32_t user, uint32_t flags, x360_keystroke_t *key,
+                                     uint32_t r6, uint32_t r7, uint32_t r8);
+/* XamInputGetKeystrokeHud(user, key): o painel do Xbox passa a tecla no segundo argumento.
+ * O log do console mostrou r4 apontando para a pilha do hud e r5 nulo. */
+typedef uint32_t (*xam_keystroke_hud_fn)(uint32_t user, x360_keystroke_t *key, uint32_t r5,
+                                         uint32_t r6, uint32_t r7, uint32_t r8);
 
 _Static_assert(sizeof(INPUT_GAMEPAD) == sizeof(x360_gamepad_state_t), "gamepad layout");
 
@@ -672,11 +678,14 @@ static bool g_layout_17559;           /* kernel 17559 and the retail layout guar
 static bool g_pad_bound;              /* the DS4 context is registered in XAM */
 static uint8_t g_pad_bound_player;
 static uint8_t g_pad_user = 0xFFu;
-static bool g_guide_was_down;
-static bool g_guide_seen_up; /* bit preso no repouso nao abre o painel */
-static bool g_guide_latched; /* PS abriu o painel; o segundo toque fecha. Sem consultar o XAM. */
+/* Botão PS/Xbox de cada pareado: só a borda de descida, e só depois de um quadro
+ * com o bit solto (clones prendem o bit no report 0x01). */
+typedef struct {
+    bool was_down;
+    bool seen_up;
+} guide_edge_t;
+static guide_edge_t g_guide_edge[2];
 static bool g_on_dash;        /* dash.xex: o menu lê o usuário 0, o controle oficial */
-static uint32_t g_guide_last_ms;
 typedef void (*xenon_press_fn)(uint32_t user_index);
 static xenon_press_fn g_xenon_press;
 static bool g_pad_bind_refused;       /* this authentication already tried and was refused */
@@ -700,8 +709,8 @@ static xinputd_read_state_fn      g_orig_read_state;
 static xam_get_capabilities_ex_fn g_orig_capabilities;
 static xam_set_state_fn           g_orig_set_state;
 static xam_keystroke_fn           g_orig_keystroke;
-static xam_keystroke_fn           g_orig_keystroke_hud;
-static x360_key_tracker_t         g_key_tracker;
+static xam_keystroke_hud_fn       g_orig_keystroke_hud;
+static x360_key_tracker_t         g_key_tracker[5]; /* usuários 0..3 e 0xFF (qualquer) */
 /* Trampolines are code the plugin writes: they live in .text, like hiddriver's ".text" Detour buffer. */
 __asm__(".pushsection .text.bt360_trampolines,\"ax\",@progbits\n"
         ".balign 128\n"
@@ -712,6 +721,19 @@ __asm__(".pushsection .text.bt360_trampolines,\"ax\",@progbits\n"
 extern uint32_t bt360_trampolines[];
 #define g_trampolines bt360_trampolines
 _Static_assert(HOOK_COUNT * PPC_DETOUR_TRAMPOLINE_WORDS * 4u == 680u, "trampoline buffer size");
+
+/* Toque no botão do guia pedido pela thread do plugin (usuário + 1; 0 = nada). Quem chama o
+ * XAM é o gancho de leitura do pareado, na thread de entrada do XAM, como no bt360: abrir o
+ * painel pela thread do plugin a deixava parada enquanto o painel ficava aberto. */
+static volatile uint32_t g_guide_request[2];
+static volatile uint32_t g_guide_request_ms[2];
+
+static bool guide_request_take(int slot) {
+    const uint32_t req = __atomic_exchange_n(&g_guide_request[slot], 0u, __ATOMIC_ACQ_REL);
+    if (req == 0u || !g_xenon_press) return false;
+    g_xenon_press(req - 1u);
+    return true;
+}
 
 static uint32_t hook_read_state(uint32_t context, uint32_t *packet, INPUT_GAMEPAD *gamepad,
                                 uint32_t *unk) {
@@ -724,10 +746,10 @@ static uint32_t hook_read_state(uint32_t context, uint32_t *packet, INPUT_GAMEPA
         : x360_pad_inject_filter_read_state(&g_pad, is0, status, packet,
                                             (x360_gamepad_state_t *)gamepad);
     if (result == X360_PAD_ERROR_SUCCESS && status != X360_PAD_ERROR_SUCCESS && unk) *unk = 0u;
-    /* No dashboard e com o painel aberto, o sistema lê o controle oficial (usuário 0).
-     * O pareado entra nessa leitura sem substituir o que o oficial está segurando. */
-    if (!is0 && !is1 && result == X360_PAD_ERROR_SUCCESS && gamepad &&
-        (g_guide_latched || g_on_dash)) {
+    /* dash.xex lê só o controle oficial (usuário 0). O pareado entra nessa leitura
+     * sem substituir o que o oficial está segurando. O painel do Xbox não precisa
+     * disso: ele pertence ao usuário do pareado e lê o contexto dele. */
+    if (!is0 && !is1 && result == X360_PAD_ERROR_SUCCESS && gamepad && g_on_dash) {
         x360_gamepad_state_t before;
         memcpy(&before, gamepad, sizeof before);
         x360_pad_snapshot_t snap;
@@ -747,6 +769,7 @@ static uint32_t hook_read_state(uint32_t context, uint32_t *packet, INPUT_GAMEPA
             if (menu_packet == 0u) menu_packet = 1u;
         }
     }
+    if (is0 || is1) (void)guide_request_take(is1 ? 1 : 0);
     return result;
 }
 
@@ -787,53 +810,72 @@ static void code_flush(const void *start, size_t bytes) {
     __asm__ volatile("isync" : : : "memory");
 }
 
+/* Cada pareado responde às teclas do seu próprio usuário: o painel que ele abriu e as
+ * telas nativas desse usuário. O usuário 0 recebe os dois só em dash.xex, que lê apenas
+ * o controle oficial. A consulta "qualquer usuário" (0xFF) recebe os dois. */
 static uint32_t keystroke_from_ds4(uint32_t status, uint32_t user, x360_keystroke_t *key) {
     x360_gamepad_state_t merged;
     bool any = false;
+    uint8_t key_user = 0u;
     x360_pad_snapshot_t snap;
     if (!key) return status;
-    if (user != 0u && user != 0xFFu) return status;
+    const bool any_user = user == 0xFFu;
+    if (!any_user && user > 3u) return status;
+    const bool via_user0 = user == 0u && g_on_dash;
     memset(&merged, 0, sizeof merged);
-    if (g_pad_bound) {
+    if (g_pad_bound && (any_user || via_user0 || user == g_pad_user)) {
         snap = x360_pad_inject_snapshot(&g_pad);
         if (snap.active) {
             x360_pad_overlay_player1(&merged, &snap.state, false);
+            key_user = g_pad_user;
             any = true;
         }
     }
-    if (g_pad2_bound) {
+    if (g_pad2_bound && (any_user || via_user0 || user == g_pad2_user)) {
         snap = x360_pad_inject_snapshot(&g_pad2);
         if (snap.active) {
             x360_pad_overlay_player1(&merged, &snap.state, any);
+            if (!any) key_user = g_pad2_user;
             any = true;
         }
     }
     if (!any) return status;
-    return x360_pad_keystroke_filter(&g_key_tracker, &merged, status, key, 0u, (uint32_t)now_ms());
+    if (!any_user) key_user = (uint8_t)user;
+    if (key_user > 3u) key_user = 0u;
+    x360_key_tracker_t *tracker = &g_key_tracker[any_user ? 4u : user];
+    return x360_pad_keystroke_filter(tracker, &merged, status, key, key_user, (uint32_t)now_ms());
 }
 
-/* O teclado do sistema trata o Y e, no meio disso, pede outra tecla.
- * Entrar de novo no atalho sobrescreve o CTR da chamada que ainda não voltou. */
+/* O teclado do sistema trata o Y e, no meio disso, pede outra tecla. Um atalho de
+ * exportação também pode cair em outro que está desviado. A chamada de dentro só
+ * repassa o original; quem injeta é a de fora. */
 static volatile uint32_t g_key_busy;
 
-static uint32_t hook_key_guard(xam_keystroke_fn orig, uint32_t user, uint32_t flags,
-                               x360_keystroke_t *key) {
-    if (__atomic_fetch_add(&g_key_busy, 1u, __ATOMIC_ACQ_REL) != 0u) {
-        __atomic_fetch_sub(&g_key_busy, 1u, __ATOMIC_ACQ_REL);
-        return X360_PAD_ERROR_EMPTY;
-    }
-    const uint32_t status = orig ? orig(user, flags, key) : X360_PAD_ERROR_EMPTY;
-    const uint32_t out = keystroke_from_ds4(status, user, key);
+/* Depois do original: só a chamada de fora injeta, e só numa tecla que dá para escrever. */
+static uint32_t key_finish(uint32_t depth, uint32_t status, uint32_t user, x360_keystroke_t *key) {
+    x360_keystroke_t *dst = (key && MmIsAddressValid(key)) ? key : NULL;
+    const uint32_t out = depth == 0u ? keystroke_from_ds4(status, user, dst) : status;
     __atomic_fetch_sub(&g_key_busy, 1u, __ATOMIC_ACQ_REL);
     return out;
 }
 
-static uint32_t hook_keystroke(uint32_t user, uint32_t flags, x360_keystroke_t *key) {
-    return hook_key_guard(g_orig_keystroke, user, flags, key);
+static uint32_t hook_keystroke(uint32_t user, uint32_t flags, x360_keystroke_t *key,
+                               uint32_t r6, uint32_t r7, uint32_t r8) {
+    const uint32_t depth = __atomic_fetch_add(&g_key_busy, 1u, __ATOMIC_ACQ_REL);
+    const uint32_t status = g_orig_keystroke ? g_orig_keystroke(user, flags, key, r6, r7, r8)
+                                             : X360_PAD_ERROR_EMPTY;
+    return key_finish(depth, status, user, key);
 }
 
-static uint32_t hook_keystroke_hud(uint32_t user, uint32_t flags, x360_keystroke_t *key) {
-    return hook_key_guard(g_orig_keystroke_hud, user, flags, key);
+/* O painel do Xbox pede tecla do usuário que o abriu. Para o pareado o XAM devolve vazio;
+ * a tecla do pareado entra aqui. O controle oficial no próprio painel passa intacto. */
+static uint32_t hook_keystroke_hud(uint32_t user, x360_keystroke_t *key, uint32_t r5,
+                                   uint32_t r6, uint32_t r7, uint32_t r8) {
+    const uint32_t depth = __atomic_fetch_add(&g_key_busy, 1u, __ATOMIC_ACQ_REL);
+    const uint32_t status = g_orig_keystroke_hud
+                                ? g_orig_keystroke_hud(user, key, r5, r6, r7, r8)
+                                : X360_PAD_ERROR_EMPTY;
+    return key_finish(depth, status, user, key);
 }
 
 static bool hook_install(const char *name, HANDLE module, uint32_t ordinal, unsigned index,
@@ -959,10 +1001,7 @@ static void pad_unbind(void) {
     x360_pad_inject_drop(&g_pad);
     memset(&g_pad_report, 0, sizeof g_pad_report);
     g_pad_ps = false;
-    g_guide_was_down = false;
-    g_guide_seen_up = false;
-    g_guide_latched = false;
-    g_guide_last_ms = 0u;
+    g_guide_edge[0] = (guide_edge_t){ false, false };
 }
 
 /* O jogador é o usuário que o XAM entregou. O usuário 0 fica com o controle oficial. */
@@ -1061,6 +1100,33 @@ static void service_ble_slot(int slot, bool encrypted, uint8_t peer_addr_type,
     }
 }
 
+/*
+ * O painel do Xbox pertence ao usuário que apertou o botão e só lê o controle desse
+ * usuário. Abrir sempre no usuário 0 entregava o painel ao controle oficial: o pareado
+ * abria e fechava, mas não navegava. Como no bt360 (Tupapa2712), o pareado abre o
+ * painel no user index que o XamUserBindDeviceCallback lhe deu; o XAM então lê o
+ * contexto do próprio pareado. Sem user do XAM, o usuário 0, como antes.
+ * Um bit de Guide preso reabria o painel a cada segundo e a chamada do XAM no fio
+ * do USB chegou a travar o console: só a borda, e só depois de um quadro solto.
+ */
+static void guide_press_edge(int slot, bool down, uint8_t user) {
+    guide_edge_t *edge = &g_guide_edge[slot];
+    const uint32_t now = (uint32_t)now_ms();
+    if (!edge->seen_up) {
+        if (!down) edge->seen_up = true;
+    } else if (down && !edge->was_down && g_xenon_press) {
+        if (user > 3u) user = 0u;
+        xsdk_plugin_log("pad: guide press slot=%d user=%u", slot, (unsigned)user);
+        g_guide_request_ms[slot] = now;
+        __atomic_store_n(&g_guide_request[slot], (uint32_t)user + 1u, __ATOMIC_RELEASE);
+    }
+    edge->was_down = down;
+    /* Sem leitura do XAM no contexto do pareado, a própria thread aciona o guia. */
+    if (__atomic_load_n(&g_guide_request[slot], __ATOMIC_ACQUIRE) != 0u &&
+        now - g_guide_request_ms[slot] >= 300u && guide_request_take(slot))
+        xsdk_plugin_log("pad: guide press slot=%d from plugin thread", slot);
+}
+
 /* Plugin thread, every tick: mirrors the pairing session into XAM through x360_pad_inject. */
 static void pad_service(void) {
     ble_ensure_events_enabled();
@@ -1122,20 +1188,7 @@ static void pad_service(void) {
     /* Só conta uso quando o estado filtrado muda (imune a drift ou gatilho apoiado). */
     if (prev_pkt != 0u && g_pad.packet != prev_pkt)
         bt_pair_session_note_use(&g_session, 0, now_ms());
-    /* O painel visível é o do perfil do controle oficial (usuário 0), não o do jogador 2.
-     * Um bit de Guide preso (clones no report 0x01) reabria o painel a cada segundo
-     * e a chamada do XAM no fio do USB chegou a travar o console. Só a borda, e só
-     * depois de um quadro com o bit solto. */
-    const bool guide_down = g_pad_ps || g_pad2_ps;
-    if (!g_guide_seen_up) {
-        if (!guide_down) g_guide_seen_up = true;
-    } else if (guide_down && !g_guide_was_down && g_xenon_press) {
-        g_guide_latched = !g_guide_latched;
-        g_guide_last_ms = (uint32_t)now_ms();
-        xsdk_plugin_log("pad: guide press user=0 latched=%u", g_guide_latched ? 1u : 0u);
-        g_xenon_press(0u);
-    }
-    g_guide_was_down = guide_down;
+    guide_press_edge(0, g_pad_ps, g_pad_bound ? g_pad_user : X360_PAD_USER_INDEX_NONE);
 }
 
 static void pad2_unbind(void) {
@@ -1151,8 +1204,7 @@ static void pad2_unbind(void) {
     x360_pad_inject_drop(&g_pad2);
     memset(&g_pad2_report, 0, sizeof g_pad2_report);
     g_pad2_ps = false;
-    g_guide_was_down = false;
-    g_guide_seen_up = false;
+    g_guide_edge[1] = (guide_edge_t){ false, false };
 }
 
 static bool pad2_bind(uint8_t player) {
@@ -1252,6 +1304,7 @@ static void pad2_service(void) {
     x360_pad_inject_publish(&g_pad2, true, g_pad2_player, &g_pad2_report, g_pad2_ps);
     if (prev_pkt != 0u && g_pad2.packet != prev_pkt)
         bt_pair_session_note_use(&g_session, 1, now_ms());
+    guide_press_edge(1, g_pad2_ps, g_pad2_bound ? g_pad2_user : X360_PAD_USER_INDEX_NONE);
 }
 
 static void pad_setup(void) {
@@ -1562,24 +1615,10 @@ static bool title_is_transient_boot(const char *name) {
     return false;
 }
 
-/* O painel fecha ao trocar de título. dash.xex é o menu que só lê o usuário 0. */
+/* dash.xex é o menu que só lê o usuário 0. */
 static void refresh_menu_title(void) {
     char name[48];
-    static char seen[48];
-    size_t i = 0;
     copy_running_title(name, sizeof name);
-    if (name[0] != '\0') {
-        while (name[i] != '\0' && seen[i] == name[i]) i++;
-        if (name[i] != seen[i]) {
-            size_t n = 0;
-            while (name[n] != '\0' && n + 1u < sizeof seen) {
-                seen[n] = name[n];
-                n++;
-            }
-            seen[n] = '\0';
-            g_guide_latched = false;
-        }
-    }
     g_on_dash = name_contains_ci(name, "dash.xex");
 }
 
@@ -1628,6 +1667,24 @@ static bool adapter_state(int rc, uint32_t stage, uint32_t waiting_ticks,
     return false;
 }
 
+/* O painel do Xbox deixava a thread do plugin sem CPU enquanto aberto: o HID do pareado
+ * parava, o direcional não chegava e o B saía com segundos de atraso. Como no bt360
+ * (thread no núcleo de hardware 4, prioridade mais alta), a thread sai do núcleo 2. */
+#define PLUGIN_HW_THREAD   4u
+#define PLUGIN_PRIORITY    2   /* THREAD_PRIORITY_HIGHEST */
+#define PCR_CURRENT_THREAD 0x100u
+static void plugin_thread_raise(void) {
+    uint32_t region;
+    uint32_t previous = 0;
+    __asm__ volatile("mr %0, 13" : "=r"(region));
+    void *const self = (void *)(uintptr_t)*(volatile uint32_t *)(uintptr_t)(region + PCR_CURRENT_THREAD);
+    const NTSTATUS moved = KeSetAffinityThread(self, 1u << PLUGIN_HW_THREAD, &previous);
+    const int32_t old = KeSetBasePriorityThread(self, PLUGIN_PRIORITY);
+    xsdk_plugin_log("thread: affinity 0x%02X -> 0x%02X status=0x%08X, priority %d -> %d",
+                    (unsigned)previous, 1u << PLUGIN_HW_THREAD, (unsigned)moved, (int)old,
+                    PLUGIN_PRIORITY);
+}
+
 void plugin_main(HANDLE module) {
     (void)module;
 
@@ -1662,6 +1719,7 @@ void plugin_main(HANDLE module) {
     xsdk_plugin_log("usb: ordinal result=%d; bus reset waits for settled title", rc);
     xsdk_plugin_log("ipc: polling request file on Mass0 (protocol %u)", BT_IPC_VERSION);
     xsdk_plugin_log("trace: bt360_trace.log na raiz do HD interno e do Mass0; copia em bt360_diag.log");
+    plugin_thread_raise();
 
     pair_session_setup();
     pad_setup();

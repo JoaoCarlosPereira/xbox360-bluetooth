@@ -2,6 +2,31 @@
 
 > Documento de handoff para continuidade em **PC x86 (Linux/WSL)** e posterior validação no **Xbox 360 E (ABadAvatar + XeUnshackle + Aurora)**.
 
+## Atualização de 02/12/2026
+
+- O painel do Xbox (guia) abria pelo botão PS do controle pareado mas só o controle
+  original navegava nele. Causa: o plugin pedia o painel sempre para o usuário 0
+  (`XamInputSendXenonButtonPress(0)`), e o painel só lê o controle do usuário que o
+  abriu; a "soma" do pareado na leitura do usuário 0 dependia de um latch que o
+  botão Xbox do controle original invertia. Como no bt360 (Tupapa2712), o pareado
+  agora abre o painel no user index que o `XamUserBindDeviceCallback` lhe deu, e as
+  teclas (`GetKeystroke` 403/409) são entregues ao usuário do próprio pareado, com um
+  rastreador por usuário. A soma no usuário 0 ficou só para `dash.xex`.
+- O log do console mostrou que o painel aberto pelo pareado pede tecla pelo
+  `XamInputGetKeystrokeHud` (409) com o usuário 1, e que esse ordinal recebe a tecla
+  no segundo argumento: `(user, key)`, com r4 na pilha do hud e r5 nulo. O gancho
+  antigo lia a tecla no terceiro argumento, como no 403, e nunca injetou nada.
+  O 409 agora usa a assinatura certa; o 413 (HudEx) não é chamado e não é desviado.
+- Com a tecla certa, o painel ainda não navegava: enquanto o painel ficava aberto, a
+  thread do plugin passava de 16 a 32 s sem rodar (núcleo de hardware 2, prioridade
+  padrão do xsdk). O HID do pareado congelava, o direcional se perdia e o B saía com
+  atraso. Como no bt360, a thread agora roda no núcleo 4 com prioridade +2 (linha
+  `thread:` no log) e o toque do guia sai do gancho `XInputdReadState`, na thread de
+  entrada do XAM, com reserva pela thread do plugin após 300 ms.
+- Confirmado no console em 03/12/2026: o controle pareado abre o painel e navega nele.
+- `xbox/bt360_proto.xex` da release v0.1.1: 184320 bytes, 38319 instruções, sem
+  FPU/VMX, imagem até `0x9147E868` (limite `0x9147F000`).
+
 ## Atualização de 26/11/2026
 
 O repositório em `main` está em `7784beb` (tarefas `#000058` a `#000070`), publicado em
