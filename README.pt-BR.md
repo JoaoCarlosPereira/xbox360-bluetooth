@@ -106,6 +106,7 @@ Com dois controles Bluetooth já ligados, a tela avisa "Limite de 2 controles BT
 - Com o controle original ligado, ele permanece isolado no jogador 1 e os controles Bluetooth ocupam os jogadores seguintes (cada controle comanda apenas o seu próprio jogador).
 - A tela nativa de perfil ("Entrar") e o guia do sistema pedem tecla, e esse caminho está nesta versão ainda sem um boot de confirmação. Se o controle Bluetooth não mover essa lista, use o controle original para sair dela.
 - O rearme do USB acontece uma vez, cerca de 15 segundos depois que a dashboard está na tela (ou ~3 segundos ao abrir o `BTManager.xex` diretamente). Nesse instante os dispositivos USB caem e voltam. Deixe o adaptador e o disco no lugar.
+- **Wi-Fi interno (360 S/E) caindo depois do boot:** o rearme reinicia todos os dispositivos USB, e o Wi-Fi interno é um deles. Se o Wi-Fi parar de funcionar com o plugin, crie um arquivo vazio `bt360_noreset.txt` na raiz do pendrive (ou do `Hdd:\`). O plugin deixa de rearmar o USB e não mexe no Wi-Fi, mas o adaptador Bluetooth só é reconhecido se for **espetado depois que a dashboard aparecer**. Apague o arquivo para voltar ao padrão. *(Experimental, ainda sem confirmação no console.)*
 - Em adaptadores Realtek que exigem patch externo, sem os `.bin` em `Usb:\bt_fw\` (ou na raiz) o plugin avisa `"Firmware do adaptador ausente no USB."`.
 
 ## Logs de diagnóstico

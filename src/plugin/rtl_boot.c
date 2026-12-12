@@ -10,6 +10,9 @@
 #define CFG_CAP 1024u
 #define USB_FW_DIR_PREFIX  "\\Device\\Mass0\\bt_fw\\"
 #define USB_ROOT_PREFIX    "\\Device\\Mass0\\"
+/* RGH sem pendrive: o firmware tambem pode viver no HD interno. */
+#define HDD_FW_DIR_PREFIX  "\\Device\\Harddisk0\\Partition1\\bt_fw\\"
+#define HDD_ROOT_PREFIX    "\\Device\\Harddisk0\\Partition1\\"
 #define POST_RESET_TICKS   10u /* ~100 ms settle para clones CSR/Barrot/Actions */
 
 enum {
@@ -105,15 +108,18 @@ static bool read_file(const char *path, uint16_t path_size, uint8_t *dst,
     return NT_SUCCESS(NtClose(file)) && ok;
 }
 
-/* Procura primeiro em Usb:\bt_fw\<nome> e depois na raiz Usb:\<nome> (retrocompativel). */
+/* Procura em Usb:\bt_fw\<nome>, na raiz Usb:\<nome> (retrocompativel) e nos
+ * mesmos dois lugares do HD interno (RGH sem pendrive). */
 static bool read_fw_file(const char *basename, uint8_t *dst, uint32_t cap, uint32_t *out_n) {
+    static const char *const prefixes[] = {
+        USB_FW_DIR_PREFIX, USB_ROOT_PREFIX, HDD_FW_DIR_PREFIX, HDD_ROOT_PREFIX,
+    };
     char path[96];
-    uint16_t sz;
     if (!basename) return false;
-    sz = build_path(path, sizeof path, USB_FW_DIR_PREFIX, basename);
-    if (sz > 1u && read_file(path, sz, dst, cap, out_n)) return true;
-    sz = build_path(path, sizeof path, USB_ROOT_PREFIX, basename);
-    if (sz > 1u && read_file(path, sz, dst, cap, out_n)) return true;
+    for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0]; i++) {
+        const uint16_t sz = build_path(path, sizeof path, prefixes[i], basename);
+        if (sz > 1u && read_file(path, sz, dst, cap, out_n)) return true;
+    }
     return false;
 }
 

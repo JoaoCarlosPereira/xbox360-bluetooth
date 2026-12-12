@@ -20,6 +20,9 @@ int x360_usbd_resolve_ordinals(void);
  * re-enter USBD. No disk access in that window. Returns 0, 1 when the leftover
  * page was not freed, or a negative code when the 17559 prologue does not match. */
 int x360_usbd_enumerate_adapter(void);
+/* Opção sem reset do barramento (bt360_noreset.txt): registra o driver e nada mais.
+ * Só vê o adaptador espetado depois do registro. Use no lugar de enumerate, nunca os dois. */
+int x360_usbd_register_only(void);
 uint32_t x360_usbd_adapter_status(void);
 void x360_usbd_log_changes(void);
 /* Unsupported wireless-class HCI interface refused (e.g. Intel bootloader). */
@@ -35,6 +38,22 @@ void x360_usbd_set_acl_rx(x360_acl_rx_fn fn);
 int x360_usbd_acl_tx(const uint8_t *data, uint16_t len);
 /* Fio do plugin. A conclusao USB so guarda o pacote. */
 void x360_usbd_service(void);
+/* Fio do plugin, a cada volta: registra e esvazia a fila quando um bulk OUT fica
+ * mais de 1,5 s sem concluir. */
+void x360_usbd_tx_watchdog(uint32_t now_ms);
+
+/* Contadores cumulativos para o batimento do log. */
+typedef struct {
+    uint32_t evt_done;  /* eventos HCI concluidos */
+    uint32_t in_done;   /* bulk IN concluidos */
+    uint32_t out_sent;  /* bulk OUT entregues a pilha USB */
+    uint32_t out_done;  /* bulk OUT concluidos */
+    uint32_t stalls;    /* paradas do bulk OUT detectadas */
+    uint32_t dropped;   /* quadros descartados pelas paradas */
+    uint8_t queued;
+    bool pending;
+} x360_usbd_stats_t;
+void x360_usbd_stats(x360_usbd_stats_t *s);
 
 #ifdef __cplusplus
 extern "C" {

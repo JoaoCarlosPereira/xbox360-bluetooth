@@ -14,11 +14,13 @@ static const char *const k_paths[] = {
     "\\Device\\Harddisk0\\Partition1\\bt360_trace.log",
     "\\Device\\Mass0\\bt360_trace.log",
     "\\Device\\Mass0\\bt360_diag.log",
+    "\\Device\\Harddisk0\\Partition1\\bt360_diag.log",
 };
 
-static bool k_ready;
 static uint8_t k_use;
 static uint8_t k_full;
+static uint32_t k_try_ms[sizeof k_paths / sizeof k_paths[0]]; /* ultima tentativa de abrir (0 = nunca) */
+#define OPEN_RETRY_MS 1000u
 
 static uint16_t path_length(const char *path) {
     uint16_t n = 0;
@@ -46,10 +48,15 @@ static NTSTATUS append_line(const char *path, const char *line, uint32_t length)
     return NT_SUCCESS(status) ? closed : status;
 }
 
-static void open_paths(void) {
-    if (k_ready) return;
-    k_ready = true;
+/* Abre/tenta cada caminho que nao esta em uso. No RGH o plugin carrega antes de
+ * o HD montar (e o Mass0 pode nao existir ate um pendrive ser espetado), entao um
+ * caminho que falhou na primeira tentativa volta a ser tentado, no maximo 1x/s. */
+static void open_paths(uint32_t stamp) {
     for (uint8_t i = 0; i < sizeof k_paths / sizeof k_paths[0]; i++) {
+        const uint8_t bit = (uint8_t)(1u << i);
+        if ((k_use & bit) != 0 || (k_full & bit) != 0) continue;
+        if (k_try_ms[i] != 0u && (int32_t)(stamp - k_try_ms[i]) < (int32_t)OPEN_RETRY_MS) continue;
+        k_try_ms[i] = stamp;
         const uint16_t bytes = path_length(k_paths[i]);
         const ANSI_STRING name = { .length = bytes, .maximum_length = (uint16_t)(bytes + 1), .pointer = k_paths[i] };
         const OBJECT_ATTRIBUTES attributes = { .name = &name };
@@ -59,18 +66,18 @@ static void open_paths(void) {
                                     FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_OPEN_IF,
                                     FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE))) {
             NtClose(file);
-            k_use |= (uint8_t)(1u << i);
+            k_use |= bit;
         }
     }
 }
 
 void bt_trace(const char *format, ...) {
-    open_paths();
-    if (!k_use) return;
     uint64_t now = 0;
     KeQuerySystemTime(&now);
-    char line[TRACE_LINE];
     const unsigned stamp = (unsigned)(now / 10000u);
+    open_paths(stamp);
+    if (!k_use) return;
+    char line[TRACE_LINE];
     for (int nibble = 7; nibble >= 0; nibble--)
         line[7 - nibble] = "0123456789ABCDEF"[(stamp >> (nibble * 4)) & 0xF];
     line[8] = ' ';
@@ -87,8 +94,14 @@ void bt_trace(const char *format, ...) {
     line[length++] = '\n';
     line[length] = 0;
     for (uint8_t i = 0; i < sizeof k_paths / sizeof k_paths[0]; i++) {
-        if ((k_use & (uint8_t)(1u << i)) == 0 || (k_full & (uint8_t)(1u << i)) != 0) continue;
+        const uint8_t bit = (uint8_t)(1u << i);
+        if ((k_use & bit) == 0 || (k_full & bit) != 0) continue;
         const NTSTATUS status = append_line(k_paths[i], line, length);
-        if (status == STATUS_DISK_FULL) k_full |= (uint8_t)(1u << i);
+        if (status == STATUS_DISK_FULL) {
+            k_full |= bit;
+        } else if (status == STATUS_DEVICE_REMOVED || status == STATUS_VOLUME_DISMOUNTED) {
+            /* Volume sumiu no meio da sessao: volta para a fila de (re)abertura. */
+            k_use &= (uint8_t)~bit;
+        }
     }
 }

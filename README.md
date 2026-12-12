@@ -134,6 +134,7 @@ Once paired, the controller address and Link Key are saved to `Usb:\bt_devices.i
 - **Max 2 active BT controllers** simultaneously (4 saved in memory).
 - **Native Profile Sign-In screen ("Sign In") & Guide HUD:** Keystroke injection (`XamInputGetKeystroke`) for native system menus is still being confirmed on hardware; if a BT controller doesn't navigate the profile picker, use an original 360 controller to exit that screen.
 - **One-time USB bus re-arm:** Happens ~15 seconds after your dashboard loads (or ~3 seconds if you open `BTManager.xex` directly). USB devices briefly disconnect and reconnect once — leave both the USB drive and Bluetooth dongle plugged in.
+- **Built-in Wi-Fi (360 S/E) dropping after boot:** the re-arm restarts every USB device, and the internal Wi-Fi module is a USB device. If your Wi-Fi stops working with the plugin, create an empty file named `bt360_noreset.txt` in the root of the USB drive (or `Hdd:\`). The plugin then skips the re-arm and leaves Wi-Fi alone, but the Bluetooth dongle is only detected if you **plug it in after the dashboard appears**. Delete the file to go back to the default. *(Experimental, not yet confirmed on hardware.)*
 - **Missing Realtek firmware:** If a Realtek dongle requires external firmware and the `.bin` files are missing, the plugin displays `"Adapter firmware missing on USB."` (in your console's language).
 
 ---

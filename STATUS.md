@@ -2,6 +2,14 @@
 
 > Documento de handoff para continuidade em **PC x86 (Linux/WSL)** e posterior validação no **Xbox 360 E (ABadAvatar + XeUnshackle + Aurora)**.
 
+## Atualização de 11/12/2026 (v0.1.2)
+
+- Primeiro teste de campo em **RGH** (não ABadAvatar): o console sobe sem pendrive, e o desenho assumia `Mass0` sempre presente. O log do cliente mostrou Mass0 em `DEVICE_REMOVED`, IPC 100% falho e `stored=0` (ele nunca conseguiu parear). Correção: mailbox (request/reply/scan), `bt_devices.ini` e firmware tentam o Mass0 primeiro e caem para `Harddisk0\Partition1`; com pendrive o comportamento é o mesmo de antes.
+- `bt_trace`: a abertura dos caminhos era de uma vez só — no RGH o plugin carrega antes de o HD montar e a cópia do HD nunca era tentada de novo. Agora há retry de 1 s por caminho, volume que some volta à fila de abertura e o `bt360_diag.log` também é gravado no HD.
+- Modo `bt360_noreset.txt`: registra o driver sem resetar o barramento (preserva o Wi-Fi interno do 360 S/E); em troca o adaptador precisa ser espetado depois que a dashboard abre.
+- **Em investigação:** congelamento com luz vermelha no RGH (ao ir para standby após download em idle e ao abrir um jogo). O log termina sem erro em nível de kernel; próximo passo é o teste de isolamento com `bt360_noreset.txt` e o `launch.ini` do cliente. Esta versão **não** afirma corrigir o congelamento.
+- `xbox/bt360_proto.xex` da release v0.1.2: 188416 bytes, 38909 instruções, sem FPU/VMX.
+
 ## Atualização de 02/12/2026
 
 - O painel do Xbox (guia) abria pelo botão PS do controle pareado mas só o controle

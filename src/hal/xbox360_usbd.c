@@ -97,6 +97,13 @@ static uint32_t match_calls;     /* every call from the kernel selector, accepte
 static uint32_t match_reason;
 static uint32_t match_seen;
 static uint32_t adapter_removed; /* 1 after the adapter left, cleared on the next add */
+/* Contadores do batimento: os callbacks USB só somam; a thread do plugin lê. */
+static uint32_t cnt_evt;   /* eventos HCI (interrupt IN) concluídos */
+static uint32_t cnt_in;    /* bulk IN (ACL recebido) concluídos */
+static uint32_t cnt_sent;  /* bulk OUT entregues à pilha USB */
+static uint32_t cnt_out;   /* bulk OUT concluídos */
+static uint32_t tx_stalls;
+static uint32_t tx_dropped;
 
 static void set_status(uint32_t status, uint32_t error) {
     __atomic_store_n(&diagnostic_error, error, __ATOMIC_RELAXED);
@@ -230,6 +237,7 @@ static void pump_bulk_out(void) {
         adapter.bulk_out.callback = (uint32_t)(uintptr_t)bulk_out_done;
         adapter.bulk_out.savedEndpoint = adapter.out_handle;
         __atomic_store_n(&adapter.bulk_out_pending, true, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&cnt_sent, 1u, __ATOMIC_RELAXED);
         p_UsbdQueueAsyncTransfer(adapter.device, &adapter.bulk_out);
     }
 }
@@ -268,6 +276,57 @@ void x360_usbd_service(void) {
     }
     acl_drain();
     pump_bulk_out();
+}
+
+/*
+ * Em 04/12/2026 um bulk OUT nunca concluiu: a fila de 16 lotou e tudo o que saía para o
+ * controle (vibração, keepalive) ficou preso sem aviso, pouco antes do console congelar.
+ * O TRB em voo continua da pilha USB e não é reenviado; os quadros na fila, que já
+ * estariam velhos quando o envio voltasse, são descartados, e a parada fica no log.
+ */
+#define TX_STALL_MS 1500u
+void x360_usbd_tx_watchdog(uint32_t now_ms) {
+    static uint32_t since;      /* 0 = sem envio em voo observado */
+    static uint32_t watch_sent;
+    static bool stalled;
+    const uint32_t sent = __atomic_load_n(&cnt_sent, __ATOMIC_RELAXED);
+    if (!__atomic_load_n(&adapter.bulk_out_pending, __ATOMIC_ACQUIRE) || adapter.removing) {
+        if (stalled)
+            xsdk_plugin_log("usb: bulk out voltou apos %u ms, descartados=%u",
+                            now_ms - since, tx_dropped);
+        stalled = false;
+        since = 0;
+        return;
+    }
+    if (since == 0 || sent != watch_sent) {
+        since = now_ms | 1u;
+        watch_sent = sent;
+        return;
+    }
+    if (now_ms - since < TX_STALL_MS) return;
+    const uint8_t queued = adapter.acl_q_count;
+    if (queued) {
+        adapter.acl_q_count = 0;
+        adapter.acl_q_head = adapter.acl_q_tail;
+        tx_dropped += queued;
+    }
+    if (!stalled) {
+        stalled = true;
+        tx_stalls++;
+        xsdk_plugin_log("usb: bulk out parado ha %u ms, fila=%u descartada, enviados=%u concluidos=%u",
+                        now_ms - since, queued, sent, __atomic_load_n(&cnt_out, __ATOMIC_RELAXED));
+    }
+}
+
+void x360_usbd_stats(x360_usbd_stats_t *s) {
+    s->evt_done = __atomic_load_n(&cnt_evt, __ATOMIC_RELAXED);
+    s->in_done = __atomic_load_n(&cnt_in, __ATOMIC_RELAXED);
+    s->out_sent = __atomic_load_n(&cnt_sent, __ATOMIC_RELAXED);
+    s->out_done = __atomic_load_n(&cnt_out, __ATOMIC_RELAXED);
+    s->stalls = tx_stalls;
+    s->dropped = tx_dropped;
+    s->queued = adapter.acl_q_count;
+    s->pending = __atomic_load_n(&adapter.bulk_out_pending, __ATOMIC_ACQUIRE);
 }
 
 void x360_usbd_set_acl_rx(x360_acl_rx_fn fn) {
@@ -369,6 +428,7 @@ static int32_t control_done(void *trb, int32_t status) {
 
 static int32_t interrupt_done(void *trb, int32_t status) {
     (void)trb;
+    __atomic_add_fetch(&cnt_evt, 1u, __ATOMIC_RELAXED);
     if (adapter.removing) return 0;
     if (status != 0 || adapter.interrupt.length == 0 ||
         adapter.interrupt.length > sizeof adapter.transport.evt_rx_chunk) {
@@ -385,6 +445,7 @@ static int bulk_in_again;
 
 static int32_t bulk_in_done(void *trb, int32_t status) {
     (void)trb;
+    __atomic_add_fetch(&cnt_in, 1u, __ATOMIC_RELAXED);
     if (adapter.removing) return 0;
     if (status == 0) {
         uint32_t n = adapter.bulk_in.length;
@@ -408,6 +469,7 @@ static int32_t bulk_in_done(void *trb, int32_t status) {
 static int32_t bulk_out_done(void *trb, int32_t status) {
     (void)trb;
     (void)status;
+    __atomic_add_fetch(&cnt_out, 1u, __ATOMIC_RELAXED);
     __atomic_store_n(&adapter.bulk_out_pending, false, __ATOMIC_RELEASE);
     return 0;
 }
@@ -700,6 +762,15 @@ void x360_usbd_release_control(void) {
 int x360_usbd_enumerate_adapter(void) {
     if (!register_driver_fn || !usb_krnl) return -1;
     return usbd_enumerate_silent();
+}
+
+/* Modo sem reset: só insere o driver na lista do USBD, sem desligar os controladores.
+ * Os outros aparelhos USB (o Wi-Fi interno do 360 S/E) continuam enumerados; em troca
+ * o kernel não reoferece o adaptador já ligado, que precisa ser espetado depois. */
+int x360_usbd_register_only(void) {
+    if (!register_driver_fn || !usb_krnl) return -1;
+    register_driver_fn(&driver);
+    return 0;
 }
 
 #endif /* __XSDK__ */

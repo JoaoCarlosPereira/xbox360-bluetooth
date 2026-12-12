@@ -39,7 +39,9 @@ def cmd(s, line):
 def pasv(s):
     r = cmd(s, "PASV")
     a, b, c, d, p1, p2 = map(int, re.search(r"(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)", r).groups())
-    return socket.create_connection((f"{a}.{b}.{c}.{d}", p1 * 256 + p2), timeout=10)
+    # O FtpDll pode anunciar no PASV o IP de outra interface (ex.: 192.168.1.x);
+    # usa sempre o IP da conexão de controle, como o ftplib faz.
+    return socket.create_connection((IP, p1 * 256 + p2), timeout=10)
 
 def retr(s, remote, local):
     ds = pasv(s)
@@ -72,6 +74,14 @@ for f in ["bt360_trace.log", "bt360_diag.log", "launch.ini", "bt360_scan.bin"]:
     retr(s, f, OUT / f)
 cmd(s, "CWD Apps/BTManager")
 retr(s, "btmanager.log", OUT / "btmanager.log")
+# RGH sem pendrive: os mesmos logs tambem ficam na raiz do HD interno.
+for vol in ["Hdd0", "Hdd"]:
+    r = cmd(s, f"CWD {vol}")
+    if "250" in r:
+        (OUT / "hdd").mkdir(exist_ok=True)
+        for f in ["bt360_trace.log", "bt360_diag.log"]:
+            retr(s, f, OUT / "hdd" / f)
+        break
 cmd(s, "QUIT")
 print("ok", OUT, flush=True)
 PY

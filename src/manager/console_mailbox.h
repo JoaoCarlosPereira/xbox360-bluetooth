@@ -26,7 +26,8 @@ typedef struct {
     uint8_t reserved;
 } bt_console_reply_t;
 
-/* Diagnostic mailbox on the same USB volume as bt360_diag.log. */
+/* Diagnostic mailbox: Mass0 (USB) first, internal HDD fallback when no pendrive
+ * is present (RGH booting from HDD). Both sides share this file selection. */
 bool bt_console_read_request(bt_console_request_t *request);
 bool bt_console_write_request(const bt_console_request_t *request);
 bool bt_console_read_reply(bt_console_reply_t *reply);

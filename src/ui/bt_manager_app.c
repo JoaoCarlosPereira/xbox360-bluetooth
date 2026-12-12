@@ -77,12 +77,17 @@ typedef struct {
     bt_ipc_state_t  snapshot;
 } ipc_worker_t;
 
-/* O DS4 gravado vive em Mass0:\bt_devices.ini (escrito pelo plugin). A UI so le. */
+/* O DS4 gravado vive em bt_devices.ini (escrito pelo plugin): Mass0 primeiro e,
+ * no RGH sem pendrive, o HD interno. A UI so le. */
 #define BT_DEVICES_INI "\\Device\\Mass0\\bt_devices.ini"
+#define BT_DEVICES_INI_HDD "\\Device\\Harddisk0\\Partition1\\bt_devices.ini"
 enum { STORED_RELOAD_TRIES = 50 /* 50 polls de 100 ms = 5 s */ };
 
-static bool read_devices_ini(char *buffer, size_t capacity, size_t *size) {
-    const ANSI_STRING name = { sizeof BT_DEVICES_INI - 1, sizeof BT_DEVICES_INI, BT_DEVICES_INI };
+/* 1 = leu o arquivo (size pode ser 0); 0 = volume respondeu sem arquivo;
+ * -1 = volume nao respondeu (ausente). */
+static int read_devices_ini_at(const char *path, uint16_t path_size, char *buffer,
+                               size_t capacity, size_t *size) {
+    const ANSI_STRING name = { (uint16_t)(path_size - 1u), path_size, path };
     const OBJECT_ATTRIBUTES attributes = { .name = &name };
     HANDLE file;
     IO_STATUS_BLOCK io = { 0 };
@@ -90,15 +95,25 @@ static bool read_devices_ini(char *buffer, size_t capacity, size_t *size) {
                                    FILE_ATTRIBUTE_NORMAL, 0, FILE_OPEN,
                                    FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE);
     *size = 0;
-    if (!NT_SUCCESS(status)) {
-        /* Volume respondeu e nao ha arquivo: primeira execucao, sem DS4 gravado. */
-        return status == STATUS_OBJECT_NAME_NOT_FOUND;
-    }
+    if (!NT_SUCCESS(status))
+        return status == STATUS_OBJECT_NAME_NOT_FOUND ? 0 : -1;
     status = NtReadFile(file, 0, NULL, NULL, &io, buffer, (uint32_t)capacity, NULL);
     if (NT_SUCCESS(status)) *size = (size_t)io.information;
-    const bool answered = NT_SUCCESS(status) || status == STATUS_END_OF_FILE;
+    const int result = NT_SUCCESS(status) ? 1 : (status == STATUS_END_OF_FILE ? 0 : -1);
     NtClose(file);
-    return answered;
+    return result;
+}
+
+static bool read_devices_ini(char *buffer, size_t capacity, size_t *size) {
+    const int mass0 = read_devices_ini_at(BT_DEVICES_INI, sizeof BT_DEVICES_INI, buffer, capacity,
+                                          size);
+    if (mass0 == 1 && *size > 0) return true;
+    const int hdd = read_devices_ini_at(BT_DEVICES_INI_HDD, sizeof BT_DEVICES_INI_HDD, buffer,
+                                        capacity, size);
+    if (hdd == 1) return true;
+    /* Nenhum dos volumes entregou conteudo; vale "respondeu sem arquivo". */
+    *size = 0;
+    return mass0 >= 0 || hdd >= 0;
 }
 
 /* Atualiza ipc->paired a partir do arquivo. Um arquivo mais curto que a lista
@@ -354,7 +369,7 @@ int main(void) {
         bt_i18n_set(lang);
         note("i18n: console language=%u -> %s", (unsigned)xlang, bt_i18n_code(lang));
     }
-    note("trace: bt360_trace.log na raiz do HD interno e do Mass0; copia em bt360_diag.log");
+    note("trace: bt360_trace.log na raiz do HD interno e do Mass0; copia em bt360_diag.log nos dois volumes");
     NTSTATUS graphics_status = xsdk_gpu_open();
     if (!NT_SUCCESS(graphics_status)) {
         note("video: GPU initialization failed status=0x%08X", (unsigned)graphics_status);

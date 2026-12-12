@@ -74,6 +74,8 @@ static void notify_phrase(uint32_t phrase_id) {
 /* ---- Pairing session wiring (tarefa 06) ------------------------------------ */
 
 #define BT_DEVICES_INI        "\\Device\\Mass0\\bt_devices.ini"
+/* RGH sem pendrive: o Mass0 nao responde e o HD interno vira o volume do ini. */
+#define BT_DEVICES_INI_HDD    "\\Device\\Harddisk0\\Partition1\\bt_devices.ini"
 #define INI_CAPACITY          1024u
 #define INI_WAIT_MS           10000u /* espera pelo volume antes de assumir "sem DS4 gravado" */
 #define LOOP_MS               10u
@@ -203,17 +205,27 @@ static void notice_write(const char *text) {
         xsdk_plugin_log("notify: aurora notice failed status=0x%08X", (unsigned)g_ini_status);
 }
 
-/* Loads Mass0:\bt_devices.ini once. Returns true once the volume answered. */
+/* Loads bt_devices.ini once (Mass0 first, then the internal HDD for a pendrive-less
+ * RGH). Returns true once a volume answered. */
 static bool ini_try_load(void) {
     if (g_ini_loaded) return true;
     size_t size = sizeof g_ini - 1u;
     if (!ini_transfer(BT_DEVICES_INI, sizeof BT_DEVICES_INI, g_ini, &size, false)) {
-        /* Volume answered but there is no file (or it is empty): first run, no DS4 stored. */
-        if (g_ini_status != STATUS_OBJECT_NAME_NOT_FOUND && g_ini_status != STATUS_END_OF_FILE)
-            return false;
-        g_ini_loaded = true;
-        xsdk_plugin_log("ini: no bt_devices.ini yet (status=0x%08X)", (unsigned)g_ini_status);
-        return true;
+        const NTSTATUS mass0_status = g_ini_status;
+        size = sizeof g_ini - 1u;
+        if (!ini_transfer(BT_DEVICES_INI_HDD, sizeof BT_DEVICES_INI_HDD, g_ini, &size, false)) {
+            /* Nenhum volume entregou o arquivo. So assume "sem DS4 gravado" quando
+             * algum deles respondeu que o arquivo nao existe; volume ausente
+             * (DEVICE_REMOVED no Mass0 sem pendrive) nao conta como resposta. */
+            const bool answered = mass0_status == STATUS_OBJECT_NAME_NOT_FOUND ||
+                                  mass0_status == STATUS_END_OF_FILE ||
+                                  g_ini_status == STATUS_OBJECT_NAME_NOT_FOUND ||
+                                  g_ini_status == STATUS_END_OF_FILE;
+            if (!answered) return false;
+            g_ini_loaded = true;
+            xsdk_plugin_log("ini: no bt_devices.ini yet (status=0x%08X)", (unsigned)g_ini_status);
+            return true;
+        }
     }
     g_ini[size] = '\0';
     const int loaded = bt_manager_import_ini(&g_ipc, g_ini, size);
@@ -232,11 +244,12 @@ static void ini_poll(void) {
 static void pair_persist(void *ctx, const bt_ipc_state_t *ipc) {
     (void)ctx;
     size_t size = bt_manager_export_ini(ipc, g_ini, sizeof g_ini);
-    if (ini_transfer(BT_DEVICES_INI, sizeof BT_DEVICES_INI, g_ini, &size, true)) {
+    if (ini_transfer(BT_DEVICES_INI, sizeof BT_DEVICES_INI, g_ini, &size, true) ||
+        ini_transfer(BT_DEVICES_INI_HDD, sizeof BT_DEVICES_INI_HDD, g_ini, &size, true)) {
         xsdk_plugin_log("ini: saved %u bytes", (unsigned)size);
         g_ini_loaded = true;
     } else {
-        xsdk_plugin_log("ini: failed to write bt_devices.ini on Mass0");
+        xsdk_plugin_log("ini: failed to write bt_devices.ini on Mass0 and HDD");
     }
 }
 
@@ -735,8 +748,12 @@ static bool guide_request_take(int slot) {
     return true;
 }
 
+/* Leituras de controle pelo XAM: se para de subir no batimento, a thread de entrada parou. */
+static volatile uint32_t g_xam_reads;
+
 static uint32_t hook_read_state(uint32_t context, uint32_t *packet, INPUT_GAMEPAD *gamepad,
                                 uint32_t *unk) {
+    g_xam_reads++;
     const bool is0 = g_pad_device_context != 0u && context == g_pad_device_context;
     const bool is1 = g_pad2_context != 0u && context == g_pad2_context;
     const uint32_t status = g_orig_read_state(context, packet, gamepad, unk);
@@ -1622,6 +1639,34 @@ static void refresh_menu_title(void) {
     g_on_dash = name_contains_ci(name, "dash.xex");
 }
 
+/*
+ * O reset do barramento desliga os dois controladores USB e reenumera todo aparelho,
+ * inclusive o Wi-Fi interno do 360 S/E, que pode não voltar a conectar (relato de
+ * 04/12/2026). Com bt360_noreset.txt no pendrive ou no HD, o plugin só registra o
+ * driver: o Wi-Fi fica intacto e o adaptador Bluetooth precisa ser espetado depois
+ * que a dashboard abrir. Sem o arquivo, o comportamento é o de sempre.
+ */
+static bool g_usb_noreset;
+
+static bool file_present(const char *path, uint16_t path_size) {
+    const ANSI_STRING name = { path_size - 1, path_size, path };
+    const OBJECT_ATTRIBUTES attributes = { .name = &name };
+    IO_STATUS_BLOCK io = { 0 };
+    HANDLE file;
+    if (!NT_SUCCESS(NtCreateFile(&file, SYNCHRONIZE | GENERIC_READ, &attributes, &io, NULL,
+                                 FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_OPEN,
+                                 FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE)))
+        return false;
+    NtClose(file);
+    return true;
+}
+
+static bool usb_noreset_requested(void) {
+    static const char usb[] = "\\Device\\Mass0\\bt360_noreset.txt";
+    static const char hdd[] = "\\Device\\Harddisk0\\Partition1\\bt360_noreset.txt";
+    return file_present(usb, sizeof usb) || file_present(hdd, sizeof hdd);
+}
+
 /* One silent bus reset once a non-boot title (Aurora, default.xex, dash.xex, BTManager.xex, etc.)
  * has been the running title stably. Returns true after that reset has returned. */
 static bool title_bus_reset(int ordinal_rc) {
@@ -1640,6 +1685,15 @@ static bool title_bus_reset(int ordinal_rc) {
     if (title_is_transient_boot(name)) {
         stable = 0;
         return false;
+    }
+    if (g_usb_noreset) {
+        /* Sem reset não há o que esperar: registrar já, para pegar o adaptador espetado
+         * enquanto a dashboard carrega. */
+        const int rc = x360_usbd_register_only();
+        done = true;
+        xsdk_plugin_log("usb: sem reset (bt360_noreset.txt) em %s rc=%d; espete o adaptador agora",
+                        name, rc);
+        return true;
     }
     const uint32_t target = name_contains_ci(name, "btmanager")
                                 ? BTMANAGER_SETTLE_TICKS
@@ -1685,6 +1739,25 @@ static void plugin_thread_raise(void) {
                     PLUGIN_PRIORITY);
 }
 
+/*
+ * Batimento a cada 5 s com um controle ligado (ou envio USB preso), para o próximo
+ * congelamento mostrar o que parou primeiro: a thread do plugin (loop), a entrada do
+ * XAM (xam), os eventos HCI (evt), a recepção ACL (in) ou o envio (out=concluídos/enviados).
+ * Só com controle ligado porque o log deixa de gravar ao chegar a 2 MB.
+ */
+#define HEARTBEAT_MS 5000u
+static void heartbeat(uint32_t now, uint32_t loops) {
+    static uint32_t next;
+    if ((int32_t)(now - next) < 0) return;
+    next = now + HEARTBEAT_MS;
+    x360_usbd_stats_t s;
+    x360_usbd_stats(&s);
+    if (!g_pad_bound && !g_pad2_bound && !s.pending && !s.queued) return;
+    xsdk_plugin_log("hb: loop=%u xam=%u evt=%u in=%u out=%u/%u q=%u pend=%u stall=%u drop=%u",
+                    loops, (unsigned)g_xam_reads, s.evt_done, s.in_done, s.out_done, s.out_sent,
+                    (unsigned)s.queued, (unsigned)s.pending, s.stalls, s.dropped);
+}
+
 void plugin_main(HANDLE module) {
     (void)module;
 
@@ -1717,8 +1790,10 @@ void plugin_main(HANDLE module) {
     if (g_layout_17559)
         g_bind_device = (xam_user_bind_device_callback_fn)(uintptr_t)XAM_USER_BIND_DEVICE_CALLBACK_17559;
     xsdk_plugin_log("usb: ordinal result=%d; bus reset waits for settled title", rc);
+    g_usb_noreset = usb_noreset_requested();
+    if (g_usb_noreset) xsdk_plugin_log("usb: bt360_noreset.txt presente; o barramento nao sera reiniciado");
     xsdk_plugin_log("ipc: polling request file on Mass0 (protocol %u)", BT_IPC_VERSION);
-    xsdk_plugin_log("trace: bt360_trace.log na raiz do HD interno e do Mass0; copia em bt360_diag.log");
+    xsdk_plugin_log("trace: bt360_trace.log na raiz do HD interno e do Mass0; copia em bt360_diag.log nos dois volumes");
     plugin_thread_raise();
 
     pair_session_setup();
@@ -1740,6 +1815,9 @@ void plugin_main(HANDLE module) {
     bool usb_bus_ready = rc != 0;
     while (1) {
         x360_usbd_service();
+        const uint32_t loop_now = (uint32_t)now_ms();
+        x360_usbd_tx_watchdog(loop_now);
+        heartbeat(loop_now, loop_tick);
         bt_hid_link_tick(now_ms());
         const uint32_t stage = x360_usbd_adapter_status();
         /* HCI events and the 60 s pairing clock: every LOOP_MS. */

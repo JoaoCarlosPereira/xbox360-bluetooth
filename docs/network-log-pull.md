@@ -38,6 +38,8 @@ Arquivos baixados em `build/console-logs-…/`:
 - Logs: `/Usb0/bt360_trace.log`, `/Usb0/bt360_diag.log`
 - Plugin/UI: `/Usb0/Apps/BTManager/`
 - Firmware: `/Usb0/rtl8761bu_fw.bin`
+- No RGH sem pendrive os mesmos logs ficam na raiz do HD interno
+  (`Harddisk0\Partition1\`); o script tenta o volume do HD (`Hdd0`) e salva em `hdd/`.
 
 ## Deploy remoto
 
