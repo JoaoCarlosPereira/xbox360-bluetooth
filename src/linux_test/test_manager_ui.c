@@ -463,10 +463,10 @@ static void test_reply_phrase_becomes_exact_text(void) {
         uint32_t    id;
         const char *text;
     } k_cases[] = {
-        { BT_PHRASE_DS4_PAIRED_PLAYER2, "DualShock 4 pareado no Jogador 2" },
-        { BT_PHRASE_DS4_PAIRED_PLAYER1, "DualShock 4 pareado no Jogador 1" },
-        { BT_PHRASE_DS4_PAIR_FAILED,    "Falha ao parear o DualShock 4." },
-        { BT_PHRASE_DS4_ALREADY_PAIRED, "Já existe um DualShock 4 pareado." },
+        { BT_PHRASE_DS4_PAIRED_PLAYER2, "Controle pareado no Jogador 2" },
+        { BT_PHRASE_DS4_PAIRED_PLAYER1, "Controle pareado no Jogador 1" },
+        { BT_PHRASE_DS4_PAIR_FAILED,    "Falha ao parear o controle." },
+        { BT_PHRASE_DS4_ALREADY_PAIRED, "Um controle já está pareado." },
     };
     for (size_t i = 0; i < sizeof(k_cases) / sizeof(k_cases[0]); i++) {
         bt_ipc_state_t ipc;
@@ -488,7 +488,7 @@ static void test_reply_phrase_becomes_exact_text(void) {
     assert(!bt_ui_apply_reply_phrase(NULL, BT_PHRASE_DS4_PAIR_FAILED));
 
     assert(bt_ui_apply_reply_phrase(&ipc, BT_PHRASE_DS4_DISCONNECTED));
-    assert(strcmp(ipc.status_msg, "DualShock 4 desconectado.") == 0);
+    assert(strcmp(ipc.status_msg, "Controle desconectado.") == 0);
 
     printf("[PASS] tarefa 07: phrase_id do reply vira o texto exato da tabela\n");
 }

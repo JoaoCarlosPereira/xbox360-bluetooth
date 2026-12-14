@@ -99,8 +99,24 @@ static const char *card_name(const bt_ipc_state_t *ipc, unsigned i) {
     const bt_paired_device_t *owner = owner_of(ipc, i + 1u);
     if (owner && owner->name[0]) return owner->name;
     if (ipc->slots[i].connected && ipc->slots[i].name[0]) return ipc->slots[i].name;
-    if (owner) return "DualShock 4";
+    if (owner) return bt_i18n_str(BT_STR_DEV_CONTROLLER);
     return i == 0u ? bt_i18n_str(BT_STR_SLOT_OFFICIAL_FREE) : bt_i18n_str(BT_STR_SLOT_FREE);
+}
+
+static bool name_has_ci(const char *name, const char *needle) {
+    if (!name || !needle) return false;
+    for (size_t i = 0; name[i]; i++) {
+        size_t j = 0;
+        char a, b;
+        while (needle[j] && name[i + j]) {
+            a = (char)((name[i + j] >= 'A' && name[i + j] <= 'Z') ? name[i + j] + 32 : name[i + j]);
+            b = (char)((needle[j] >= 'A' && needle[j] <= 'Z') ? needle[j] + 32 : needle[j]);
+            if (a != b) break;
+            j++;
+        }
+        if (!needle[j]) return true;
+    }
+    return false;
 }
 
 static const char *shown_name(const char *name, uint32_t cod) {
@@ -437,13 +453,30 @@ static void inspector_panel(const bt_ipc_state_t *ipc, const bt_ui_model_t *ui) 
         dash_text(DASH_BODY, SIDE_X + 30, PANEL_Y + 334, SIDE_W - 60, full ? GOLD : WHITE,
                   bt_i18n_str(full ? BT_STR_INSP_PAIRED_FULL_L3 : BT_STR_INSP_PAIRED_TIP_L3));
     } else {
+        /* Instrucoes de pareamento conforme o item selecionado na busca. */
+        const char *title = bt_i18n_str(BT_STR_INSP_PAIR_TITLE_DS4);
+        const char *step1 = bt_i18n_str(BT_STR_INSP_PAIR_STEP1A);
+        const char *step1b = bt_i18n_str(BT_STR_INSP_PAIR_STEP1B);
+        if (ui->content_focused && ui->cursor >= 0 &&
+            (uint32_t)ui->cursor < ipc->scan_count) {
+            const char *name = ipc->scan_items[ui->cursor].name;
+            if (name_has_ci(name, "xbox")) {
+                title = bt_i18n_str(BT_STR_INSP_PAIR_TITLE_XBOX);
+                step1 = bt_i18n_str(BT_STR_INSP_PAIR_STEP1_XBOX);
+                step1b = NULL;
+            } else if (name_has_ci(name, "dualsense")) {
+                title = bt_i18n_str(BT_STR_INSP_PAIR_TITLE_DS5);
+                step1 = bt_i18n_str(BT_STR_INSP_PAIR_STEP1_DS5);
+                step1b = NULL;
+            }
+        }
         dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 130, SIDE_W - 36, MUTED,
                   bt_i18n_str(BT_STR_INSP_PAIR_MODE));
-        dash_text(DASH_LABEL, SIDE_X + 18, PANEL_Y + 162, SIDE_W - 36, WHITE, "DualShock 4");
-        dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 194, SIDE_W - 36, WHITE,
-                  bt_i18n_str(BT_STR_INSP_PAIR_STEP1A));
-        dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 219, SIDE_W - 36, WHITE,
-                  bt_i18n_str(BT_STR_INSP_PAIR_STEP1B));
+        dash_text(DASH_LABEL, SIDE_X + 18, PANEL_Y + 162, SIDE_W - 36, WHITE, title);
+        dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 194, SIDE_W - 36, WHITE, step1);
+        if (step1b) {
+            dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 219, SIDE_W - 36, WHITE, step1b);
+        }
         dash_text(DASH_BODY, SIDE_X + 18, PANEL_Y + 244, SIDE_W - 36, WHITE,
                   bt_i18n_str(BT_STR_INSP_PAIR_STEP2));
 

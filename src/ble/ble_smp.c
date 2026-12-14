@@ -1,5 +1,6 @@
 #include "ble_smp.h"
-#include "../hci/hci_core.h"
+#include "ble_smp_sc.h"
+
 #include <string.h>
 
 /* ---- Compact FIPS-197 AES-128 ECB (zero-alloc, no FPU/VMX) ---- */
@@ -123,10 +124,30 @@ void ble_smp_s1(const uint8_t k_le[16], const uint8_t r1_le[16],
     smp_e_le(k_le, rprime, out_le);
 }
 
+/* ------------------------------------------------------------------ */
+/* Helpers SC                                                          */
+/* ------------------------------------------------------------------ */
+
+static void addr_with_type(uint8_t out[7], uint8_t type, const uint8_t addr[6]) {
+    memcpy(out, addr, 6u);
+    out[6] = type;
+}
+
+static void send_pairing_failed(ble_smp_session_t *s, uint8_t reason) {
+    uint8_t fail[2] = { SMP_CMD_PAIRING_FAILED, reason };
+    s->fail_reason = reason;
+    s->state = BLE_SMP_FAILED;
+    if (s->send_pdu) s->send_pdu(s->cb_ctx, s->acl_handle, fail, sizeof(fail));
+}
+
+/* ------------------------------------------------------------------ */
+/* Sessao                                                              */
+/* ------------------------------------------------------------------ */
+
 void ble_smp_init(ble_smp_session_t *s, uint16_t acl_handle,
                   uint8_t iat, const uint8_t ia[6],
                   uint8_t rat, const uint8_t ra[6],
-                  const uint8_t mrand[16],
+                  const uint8_t mrand[16], const uint8_t sc_priv[32],
                   ble_smp_send_pdu_fn send_pdu,
                   ble_smp_start_enc_fn start_enc,
                   void *cb_ctx) {
@@ -142,22 +163,88 @@ void ble_smp_init(ble_smp_session_t *s, uint16_t acl_handle,
     } else {
         for (int i = 0; i < 16; i++) s->mrand[i] = (uint8_t)(0x31u + i * 7u);
     }
+    if (sc_priv) {
+        memcpy(s->sc_priv, sc_priv, 32u);
+    }
     s->send_pdu = send_pdu;
     s->start_enc = start_enc;
     s->cb_ctx = cb_ctx;
 }
 
 int ble_smp_start_pairing(ble_smp_session_t *s) {
+    static const uint8_t k_tk_zero[16] = { 0 };
+    (void)k_tk_zero;
     if (!s || !s->send_pdu) return -1;
     s->preq[0] = SMP_CMD_PAIRING_REQ;
     s->preq[1] = 0x03u; /* NoInputNoOutput (Just Works) */
     s->preq[2] = 0x00u; /* OOB not present */
-    s->preq[3] = 0x01u; /* Bonding, Legacy */
     s->preq[4] = 0x10u; /* Max Encryption Key Size = 16 */
     s->preq[5] = 0x00u; /* Initiator Key Distribution = none */
     s->preq[6] = 0x01u; /* Responder Key Distribution = EncKey (LTK + EDIV/RAND) */
+    /* Propoe Secure Connections se houver chave efemera. */
+    {
+        bool have_sc = false;
+        for (int i = 0; i < 32; i++) {
+            if (s->sc_priv[i] != 0u) { have_sc = true; break; }
+        }
+        if (have_sc) {
+            s->preq[3] = SMP_AUTHREQ_BONDING | SMP_AUTHREQ_SC; /* 0x09 */
+            s->sc = true;
+            ble_smp_sc_pub_from_priv(s->sc_priv, s->pk_local);
+        } else {
+            s->preq[3] = SMP_AUTHREQ_BONDING; /* 0x01, legacy */
+            s->sc = false;
+        }
+    }
     s->state = BLE_SMP_WAIT_PAIRING_RSP;
     return s->send_pdu(s->cb_ctx, s->acl_handle, s->preq, sizeof(s->preq));
+}
+
+static void legacy_send_confirm(ble_smp_session_t *s) {
+    static const uint8_t k_tk_zero[16] = { 0 };
+    uint8_t msg[17];
+    msg[0] = SMP_CMD_PAIRING_CONFIRM;
+    ble_smp_c1(k_tk_zero, s->mrand, s->preq, s->pres, s->iat, s->ia, s->rat, s->ra, msg + 1);
+    s->state = BLE_SMP_WAIT_CONFIRM;
+    if (s->send_pdu) s->send_pdu(s->cb_ctx, s->acl_handle, msg, sizeof(msg));
+}
+
+static void sc_send_public_key(ble_smp_session_t *s) {
+    uint8_t msg[1 + SMP_SC_PUBLIC_KEY_LEN];
+    msg[0] = SMP_CMD_PAIRING_PUBLIC_KEY;
+    memcpy(msg + 1, s->pk_local, SMP_SC_PUBLIC_KEY_LEN);
+    s->state = BLE_SMP_WAIT_PUBKEY;
+    if (s->send_pdu) s->send_pdu(s->cb_ctx, s->acl_handle, msg, sizeof(msg));
+}
+
+static void sc_send_confirm(ble_smp_session_t *s) {
+    uint8_t msg[1 + SMP_SC_CONFIRM_LEN];
+    msg[0] = SMP_CMD_PAIRING_CONFIRM;
+    ble_smp_sc_f4(s->pk_local, s->pk_peer, s->mrand, 0u, msg + 1);
+    memcpy(s->confirm_local, msg + 1, SMP_SC_CONFIRM_LEN);
+    s->state = BLE_SMP_WAIT_CONFIRM;
+    if (s->send_pdu) s->send_pdu(s->cb_ctx, s->acl_handle, msg, sizeof(msg));
+}
+
+static void sc_start_encryption(ble_smp_session_t *s) {
+    static const uint8_t zero8[8] = { 0 };
+    static const uint8_t r_zero[16] = { 0 };
+    uint8_t a_init[7], a_resp[7];
+    uint8_t iocap[3];
+    uint8_t check[1 + SMP_SC_CONFIRM_LEN];
+    addr_with_type(a_init, s->iat, s->ia);
+    addr_with_type(a_resp, s->rat, s->ra);
+    iocap[0] = s->preq[1];
+    iocap[1] = s->pres[1];
+    iocap[2] = 0x00u;
+    /* DHKey Check (opcional, mas mostra que o LTK bate dos dois lados). */
+    check[0] = SMP_CMD_DHKEY_CHECK;
+    ble_smp_sc_f6(s->mackey, s->mrand, s->srand, r_zero, iocap, a_init, a_resp, check + 1);
+    s->dhkey_sent = true;
+    if (s->send_pdu) s->send_pdu(s->cb_ctx, s->acl_handle, check, sizeof(check));
+    s->state = BLE_SMP_WAIT_ENCRYPT;
+    /* LTK de SC usa EDIV=0/RAND=0. */
+    if (s->start_enc) s->start_enc(s->cb_ctx, s->acl_handle, zero8, 0u, s->ltk);
 }
 
 void ble_smp_on_pdu(ble_smp_session_t *s, const uint8_t *pdu, size_t len) {
@@ -174,16 +261,38 @@ void ble_smp_on_pdu(ble_smp_session_t *s, const uint8_t *pdu, size_t len) {
     if (code == SMP_CMD_PAIRING_RSP && s->state == BLE_SMP_WAIT_PAIRING_RSP && len >= 7u) {
         uint8_t msg[17];
         memcpy(s->pres, pdu, 7u);
-        msg[0] = SMP_CMD_PAIRING_CONFIRM;
-        ble_smp_c1(k_tk_zero, s->mrand, s->preq, s->pres, s->iat, s->ia, s->rat, s->ra, msg + 1);
-        s->state = BLE_SMP_WAIT_CONFIRM;
-        if (s->send_pdu) s->send_pdu(s->cb_ctx, s->acl_handle, msg, sizeof(msg));
+        s->peer_has_sc = (s->pres[3] & SMP_AUTHREQ_SC) != 0u;
+        if (s->sc && s->peer_has_sc) {
+            sc_send_public_key(s);
+        } else {
+            s->sc = false;
+            legacy_send_confirm(s);
+        }
+        (void)msg;
+        return;
+    }
+
+    if (code == SMP_CMD_PAIRING_PUBLIC_KEY && s->state == BLE_SMP_WAIT_PUBKEY &&
+        len >= 1u + SMP_SC_PUBLIC_KEY_LEN) {
+        memcpy(s->pk_peer, pdu + 1, SMP_SC_PUBLIC_KEY_LEN);
+        if (!ble_smp_sc_pub_valid(s->pk_peer)) {
+            send_pairing_failed(s, 0x05u);
+            return;
+        }
+        if (!ble_smp_sc_ecdh(s->sc_priv, s->pk_peer, s->dhkey)) {
+            send_pairing_failed(s, 0x05u);
+            return;
+        }
+        sc_send_confirm(s);
         return;
     }
 
     if (code == SMP_CMD_PAIRING_CONFIRM && s->state == BLE_SMP_WAIT_CONFIRM && len >= 17u) {
         uint8_t msg[17];
         memcpy(s->sconfirm, pdu + 1, 16u);
+        if (s->sc) {
+            memcpy(s->confirm_peer, pdu + 1, 16u);
+        }
         msg[0] = SMP_CMD_PAIRING_RANDOM;
         memcpy(msg + 1, s->mrand, 16u);
         s->state = BLE_SMP_WAIT_RANDOM;
@@ -192,22 +301,64 @@ void ble_smp_on_pdu(ble_smp_session_t *s, const uint8_t *pdu, size_t len) {
     }
 
     if (code == SMP_CMD_PAIRING_RANDOM && s->state == BLE_SMP_WAIT_RANDOM && len >= 17u) {
-        uint8_t check[16];
         memcpy(s->srand, pdu + 1, 16u);
-        ble_smp_c1(k_tk_zero, s->srand, s->preq, s->pres, s->iat, s->ia, s->rat, s->ra, check);
-        if (memcmp(check, s->sconfirm, 16u) != 0) {
-            uint8_t fail[2] = { SMP_CMD_PAIRING_FAILED, 0x04u }; /* Confirm Value Failed */
-            s->fail_reason = 0x04u;
-            s->state = BLE_SMP_FAILED;
-            if (s->send_pdu) s->send_pdu(s->cb_ctx, s->acl_handle, fail, sizeof(fail));
+        if (s->sc) {
+            uint8_t check[16];
+            uint8_t a_init[7], a_resp[7];
+            ble_smp_sc_f4(s->pk_peer, s->pk_local, s->srand, 0u, check);
+            if (memcmp(check, s->confirm_peer, 16u) != 0) {
+                send_pairing_failed(s, 0x04u); /* Confirm Value Failed */
+                return;
+            }
+            addr_with_type(a_init, s->iat, s->ia);
+            addr_with_type(a_resp, s->rat, s->ra);
+            ble_smp_sc_f5(s->dhkey, s->mrand, s->srand, a_init, a_resp,
+                          s->mackey, s->ltk);
+            sc_start_encryption(s);
             return;
         }
-        ble_smp_s1(k_tk_zero, s->srand, s->mrand, s->stk);
-        s->state = BLE_SMP_WAIT_ENCRYPT;
-        if (s->start_enc) {
-            static const uint8_t zero8[8] = { 0 };
-            s->start_enc(s->cb_ctx, s->acl_handle, zero8, 0u, s->stk);
+        /* Legacy */
+        {
+            uint8_t check[16];
+            ble_smp_c1(k_tk_zero, s->srand, s->preq, s->pres, s->iat, s->ia, s->rat, s->ra, check);
+            if (memcmp(check, s->sconfirm, 16u) != 0) {
+                uint8_t fail[2] = { SMP_CMD_PAIRING_FAILED, 0x04u };
+                s->fail_reason = 0x04u;
+                s->state = BLE_SMP_FAILED;
+                if (s->send_pdu) s->send_pdu(s->cb_ctx, s->acl_handle, fail, sizeof(fail));
+                return;
+            }
+            ble_smp_s1(k_tk_zero, s->srand, s->mrand, s->stk);
+            s->state = BLE_SMP_WAIT_ENCRYPT;
+            if (s->start_enc) {
+                static const uint8_t zero8[8] = { 0 };
+                s->start_enc(s->cb_ctx, s->acl_handle, zero8, 0u, s->stk);
+            }
         }
+        return;
+    }
+
+    if (code == SMP_CMD_DHKEY_CHECK && len >= 17u) {
+        /* Verifica o check do responder: f6(MacKey, Nb, Na, R=0, IOcap, Ai, Ar). */
+        static const uint8_t r_zero[16] = { 0 };
+        uint8_t a_init[7], a_resp[7];
+        uint8_t iocap[3];
+        uint8_t expect[16];
+        if (!s->sc) {
+            send_pairing_failed(s, 0x04u);
+            return;
+        }
+        addr_with_type(a_init, s->iat, s->ia);
+        addr_with_type(a_resp, s->rat, s->ra);
+        iocap[0] = s->preq[1];
+        iocap[1] = s->pres[1];
+        iocap[2] = 0x00u;
+        ble_smp_sc_f6(s->mackey, s->srand, s->mrand, r_zero, iocap, a_init, a_resp, expect);
+        if (memcmp(expect, pdu + 1, 16u) != 0) {
+            send_pairing_failed(s, 0x0Bu); /* DHKey Check Failed */
+            return;
+        }
+        s->dhkey_verified = true;
         return;
     }
 
@@ -219,7 +370,7 @@ void ble_smp_on_pdu(ble_smp_session_t *s, const uint8_t *pdu, size_t len) {
     }
 
     if (code == SMP_CMD_MASTER_ID && len >= 11u) {
-        s->ediv = hci_get_le16(pdu + 1);
+        s->ediv = (uint16_t)((uint16_t)pdu[1] | ((uint16_t)pdu[2] << 8));
         memcpy(s->rand8, pdu + 3, 8u);
         s->has_master_id = true;
         if (s->has_ltk && s->has_master_id) s->state = BLE_SMP_BONDED;

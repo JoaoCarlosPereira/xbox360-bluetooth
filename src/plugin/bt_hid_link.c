@@ -30,6 +30,64 @@ static hid_slot_t g_slots[BT_HID_SLOTS];
 static uint8_t g_accum[1024];
 static size_t g_accum_len;
 
+/*
+ * Entropia do 360: nao ha CSPRNG no console. Mistura enderecos do link,
+ * handle e um contador monotono num xorshift64* — suficiente para a chave
+ * efemera de pareamento (troca Just Works, chave descartada apos o bond).
+ * O autor pode trocar por uma fonte melhor depois.
+ */
+static uint64_t g_entropy;
+static uint32_t g_entropy_seq;
+
+static void entropy_mix(const void *data, size_t len) {
+    const uint8_t *b = data;
+    for (size_t i = 0; i < len; i++) {
+        g_entropy ^= (uint64_t)b[i] << ((i & 7u) * 8u);
+        g_entropy *= 0x9E3779B97F4A7C15ull;
+    }
+}
+
+static uint64_t entropy_u64(void) {
+    uint64_t x = g_entropy;
+    if (x == 0u) x = 0x9E3779B97F4A7C15ull;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    g_entropy = x;
+    return x * 0x2545F4914F6CDD1Dull;
+}
+
+static void entropy_bytes(uint8_t *out, size_t len) {
+    for (size_t i = 0; i < len; i += 8u) {
+        uint64_t v = entropy_u64();
+        size_t n = len - i > 8u ? 8u : len - i;
+        memcpy(out + i, &v, n);
+    }
+}
+
+/* LE: data length padrao = 27 octetos (ACL header de 4 = 23 de carga).
+ * Fragmenta o frame L2CAP com PB=10 (primeiro) e PB=01 (continuacao).
+ * Funciona mesmo se o link negociar DLE depois: pedacos menores sao validos. */
+#define LE_ACL_PAYLOAD_MAX 23u
+
+static int send_acl_le(uint16_t acl_handle, const uint8_t *l2, uint16_t len) {
+    uint8_t pkt[4 + LE_ACL_PAYLOAD_MAX];
+    uint16_t sent = 0;
+    uint8_t pb = 0x0u; /* completo */
+    if (len > LE_ACL_PAYLOAD_MAX) pb = 0x2u; /* primeiro fragmento */
+    while (sent < len) {
+        const uint16_t chunk = (uint16_t)((len - sent) > LE_ACL_PAYLOAD_MAX
+                                              ? LE_ACL_PAYLOAD_MAX : len - sent);
+        hci_put_le16(pkt, (uint16_t)((acl_handle & 0x0FFFu) | ((uint16_t)pb << 12)));
+        hci_put_le16(pkt + 2, chunk);
+        memcpy(pkt + 4, l2 + sent, chunk);
+        if (x360_usbd_acl_tx(pkt, (uint16_t)(4u + chunk)) != 0) return -1;
+        sent += chunk;
+        pb = 0x1u; /* continuacao */
+    }
+    return 0;
+}
+
 static int send_acl(void *ctx, uint16_t acl_handle, const uint8_t *payload, uint16_t len) {
     uint8_t pkt[4 + 512];
     (void)ctx;
@@ -47,7 +105,7 @@ static int send_l2cap_fixed(uint16_t acl_handle, uint16_t cid,
     hci_put_le16(l2 + 0, len);
     hci_put_le16(l2 + 2, cid);
     memcpy(l2 + 4, payload, len);
-    return send_acl(NULL, acl_handle, l2, (uint16_t)(4u + len));
+    return send_acl_le(acl_handle, l2, (uint16_t)(4u + len));
 }
 
 static int send_ble_smp_pdu(void *ctx, uint16_t acl_handle,
@@ -227,8 +285,20 @@ int bt_hid_link_start_ble(int slot, uint16_t acl_handle,
     s->is_ble = true;
     s->kind = BT_PAD_XBOX_BLE;
     s->kind_confirmed = true;
+    /* Entropia para o pareamento SC: nonce (16) + chave efemera (32). */
+    uint8_t nonce[16];
+    uint8_t sc_priv[32];
+    g_entropy_seq++;
+    entropy_mix(&acl_handle, sizeof(acl_handle));
+    entropy_mix(local_addr, 6u);
+    entropy_mix(peer_addr, 6u);
+    entropy_mix(&local_addr_type, 1u);
+    entropy_mix(&peer_addr_type, 1u);
+    entropy_mix(&g_entropy_seq, sizeof(g_entropy_seq));
+    entropy_bytes(nonce, sizeof(nonce));
+    entropy_bytes(sc_priv, sizeof(sc_priv));
     ble_smp_init(&s->smp, acl_handle, local_addr_type, local_addr,
-                 peer_addr_type, peer_addr, NULL,
+                 peer_addr_type, peer_addr, nonce, sc_priv,
                  send_ble_smp_pdu, start_enc, enc_ctx);
     ble_hogp_init(&s->hogp, acl_handle, send_ble_att_pdu, on_ble_gamepad, s);
     bt_trace("hid: BLE start slot=%d handle=%04X", slot, acl_handle);

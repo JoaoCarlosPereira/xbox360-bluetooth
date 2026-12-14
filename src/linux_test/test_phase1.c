@@ -82,7 +82,7 @@ static void test_par_01_official_player2(void)
     assert(d.accept_pair);
     assert(d.player == 2u);
     assert(d.phrase_id == BT_PHRASE_DS4_PAIRED_PLAYER2);
-    assert(strcmp(bt_phase1_phrase_text(d.phrase_id), "DualShock 4 pareado no Jogador 2") == 0);
+    assert(strcmp(bt_phase1_phrase_text(d.phrase_id), "Controle pareado no Jogador 2") == 0);
     printf("[PASS] PAR-01 oficial no Jogador 1\n");
 }
 
@@ -97,7 +97,7 @@ static void test_par_02_no_official_player1(void)
     assert(d.accept_pair);
     assert(d.player == 1u);
     assert(d.phrase_id == BT_PHRASE_DS4_PAIRED_PLAYER1);
-    assert(strcmp(bt_phase1_phrase_text(d.phrase_id), "DualShock 4 pareado no Jogador 1") == 0);
+    assert(strcmp(bt_phase1_phrase_text(d.phrase_id), "Controle pareado no Jogador 1") == 0);
     printf("[PASS] PAR-02 sem oficial\n");
 }
 
@@ -115,7 +115,7 @@ static void test_par_03_second_ds4_phrase(void)
     assert(d.phrase_id == BT_PHRASE_DS4_ALREADY_PAIRED);
     assert(d.player == 0u);
     assert(!d.accept_pair);
-    assert(strcmp(bt_phase1_phrase_text(d.phrase_id), "Já existe um DualShock 4 pareado.") == 0);
+    assert(strcmp(bt_phase1_phrase_text(d.phrase_id), "Um controle já está pareado.") == 0);
     printf("[PASS] PAR-03 segundo DualShock 4\n");
 }
 
@@ -154,7 +154,7 @@ static void test_par_06_pair_timeout(void)
     assert(d60.phrase_id == BT_PHRASE_DS4_PAIR_FAILED);
     assert(!d60.accept_pair);
     assert(d60.player == 0u);
-    assert(strcmp(bt_phase1_phrase_text(d60.phrase_id), "Falha ao parear o DualShock 4.") == 0);
+    assert(strcmp(bt_phase1_phrase_text(d60.phrase_id), "Falha ao parear o controle.") == 0);
 
     const bt_phase1_context_t after = {
         .event            = BT_PHASE1_EV_PAIR_TICK,
@@ -164,7 +164,7 @@ static void test_par_06_pair_timeout(void)
     assert(d61.phrase_id == BT_PHRASE_DS4_PAIR_FAILED);
     assert(!d61.accept_pair);
     assert(d61.player == 0u);
-    assert(strcmp(bt_phase1_phrase_text(d61.phrase_id), "Falha ao parear o DualShock 4.") == 0);
+    assert(strcmp(bt_phase1_phrase_text(d61.phrase_id), "Falha ao parear o controle.") == 0);
     printf("[PASS] PAR-06 timeout 60 segundos\n");
 }
 
@@ -216,7 +216,7 @@ static void test_lim_01_rejects_second_address(void)
     bt_phase1_decision_t d_null_stored = bt_phase1_decide(&null_stored);
     assert(d_null_stored.phrase_id == BT_PHRASE_DS4_ALREADY_PAIRED);
     assert(strcmp(bt_phase1_phrase_text(d_null_stored.phrase_id),
-                 "Já existe um DualShock 4 pareado.") == 0);
+                 "Um controle já está pareado.") == 0);
     assert(d_null_stored.player == 0u);
     assert(!d_null_stored.accept_pair);
     printf("[PASS] LIM-01 um único endereço DS4\n");

@@ -458,6 +458,7 @@ void bt_pair_session_connect_known(bt_pair_session_t *s, const hci_inquiry_item_
     if (s->pair_active) return;
     s->pair_active = true;
     s->pair_start_ms = now_ms;
+    publish(s, BT_PHRASE_PAIRING, 0u);
     s->phrase_id = BT_PHRASE_NONE;
     s->player = 0u;
     s->has_target = true;
@@ -740,6 +741,7 @@ void bt_pair_session_on_command(bt_pair_session_t *s, uint32_t command,
     s->user_held = false;
     s->pair_active = true;
     s->pair_start_ms = now_ms;
+    publish(s, BT_PHRASE_PAIRING, 0u);
     s->phrase_id = BT_PHRASE_NONE;
     s->player = 0u;
     s->has_peer = false;

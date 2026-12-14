@@ -28,6 +28,7 @@ typedef enum {
     BT_PHRASE_DS4_PAIRED_PLAYER3,
     BT_PHRASE_DS4_PAIRED_PLAYER4,
     BT_PHRASE_ADAPTER_FW_MISSING,
+    BT_PHRASE_PAIRING, /* pareamento em andamento */
 } bt_phase1_phrase_id_t;
 
 typedef enum {

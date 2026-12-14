@@ -183,7 +183,7 @@ static void test_ble_smp_crypto_and_flow(void) {
     smp_env_t env;
     memset(&env, 0, sizeof(env));
     ble_smp_session_t smp;
-    ble_smp_init(&smp, 0x0040u, 0u, ia_le, 0u, ra_le, r2_le, mock_smp_send, mock_smp_enc, &env);
+    ble_smp_init(&smp, 0x0040u, 0u, ia_le, 0u, ra_le, r2_le, NULL, mock_smp_send, mock_smp_enc, &env);
     assert(ble_smp_start_pairing(&smp) == 0);
     assert(env.last_pdu[0] == SMP_CMD_PAIRING_REQ);
 

@@ -354,7 +354,7 @@ static void test_par_02_pair_player1(void) {
     assert(r.s.phrase_id == BT_PHRASE_DS4_PAIRED_PLAYER1 && r.s.player == 1u);
     assert(!r.s.pair_active);
     assert(r.s.state == BT_PAIR_CONNECTED);
-    assert(strcmp(bt_phase1_phrase_text(r.s.phrase_id), "DualShock 4 pareado no Jogador 1") == 0);
+    assert(strcmp(bt_phase1_phrase_text(r.s.phrase_id), "Controle pareado no Jogador 1") == 0);
     printf("[PASS] PAR-02 sem oficial: DS4 grava jogador 1, frase e INI\n");
 }
 
@@ -370,7 +370,7 @@ static void test_par_01_pair_player2(void) {
     assert(d && d->player == 2u);
     assert(r.s.phrase_id == BT_PHRASE_DS4_PAIRED_PLAYER2 && r.s.player == 2u);
     assert(r.m.notified[0] == (int)BT_PHRASE_DS4_PAIRED_PLAYER2);
-    assert(strcmp(bt_phase1_phrase_text(r.s.phrase_id), "DualShock 4 pareado no Jogador 2") == 0);
+    assert(strcmp(bt_phase1_phrase_text(r.s.phrase_id), "Controle pareado no Jogador 2") == 0);
     printf("[PASS] PAR-01 oficial no jogador 1: DS4 grava jogador 2\n");
 }
 
@@ -424,7 +424,7 @@ static void test_pair_timeout_59_60_61(void) {
     assert(r.m.nnotified == 1 && r.m.notified[0] == (int)BT_PHRASE_DS4_PAIR_FAILED);
     assert(r.m.inq_stop == 1);
     assert(r.s.state == BT_PAIR_IDLE);
-    assert(strcmp(bt_phase1_phrase_text(r.s.phrase_id), "Falha ao parear o DualShock 4.") == 0);
+    assert(strcmp(bt_phase1_phrase_text(r.s.phrase_id), "Falha ao parear o controle.") == 0);
     assert(bt_manager_find_paired(&r.ipc, ADDR_A) == NULL);
 
     bt_pair_session_tick(&r.s, 5 * S + 61 * S); /* encerrada: sem frase repetida */
@@ -584,7 +584,7 @@ static void test_err_03_disconnect_mid_session(void) {
     feed(&r, e, evt_disconnect(e, 0x0050u, 0x08), 10 * S);
     assert(r.s.phrase_id == BT_PHRASE_DS4_DISCONNECTED && r.s.player == 0u);
     assert(r.m.nnotified == 1 && r.m.notified[0] == (int)BT_PHRASE_DS4_DISCONNECTED);
-    assert(strcmp(bt_phase1_phrase_text(r.s.phrase_id), "DualShock 4 desconectado.") == 0);
+    assert(strcmp(bt_phase1_phrase_text(r.s.phrase_id), "Controle desconectado.") == 0);
     assert(!r.s.pair_active && !r.s.established);
     assert(r.s.state == BT_PAIR_IDLE);
     assert(bt_manager_find_paired(&r.ipc, ADDR_A) != NULL); /* gravado permanece */

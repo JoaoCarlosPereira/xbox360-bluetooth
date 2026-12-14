@@ -528,7 +528,7 @@ bool bt_manager_has_stored_ds4(const bt_ipc_state_t *ipc) {
 
 bool bt_ui_apply_reply_phrase(bt_ipc_state_t *ipc, uint32_t phrase_id) {
     if (!ipc) return false;
-    if (phrase_id < BT_PHRASE_DS4_PAIRED_PLAYER1 || phrase_id > BT_PHRASE_DS4_DISCONNECTED)
+    if (phrase_id < BT_PHRASE_DS4_PAIRED_PLAYER1 || phrase_id > BT_PHRASE_PAIRING)
         return false;
     const char *text = bt_phase1_phrase_text(phrase_id);
     if (!text) return false;
